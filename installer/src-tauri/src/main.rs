@@ -372,7 +372,8 @@ fn remove_folder_later(state: &AppState) {
         // Retries for up to ~60 s in case the exe is still locked, and stops early if Gazou.exe
         // reappears (a reinstall started). The path goes in through an environment variable: cmd
         // expands %GAZOU_DIR% once and never re-expands a % inside the path itself.
-        let script = "/c for /l %i in (1,1,60) do @(ping -n 2 127.0.0.1 >nul & if exist \"%GAZOU_DIR%\\Gazou.exe\" exit & rmdir /s /q \"%GAZOU_DIR%\" 2>nul & if not exist \"%GAZOU_DIR%\" exit)";
+        // Each "if" is in brackets: in cmd, "if x a & b" makes b part of the if too.
+        let script = "/c for /l %i in (1,1,60) do @(ping -n 2 127.0.0.1 >nul & (if exist \"%GAZOU_DIR%\\Gazou.exe\" exit) & rmdir /s /q \"%GAZOU_DIR%\" 2>nul & (if not exist \"%GAZOU_DIR%\" exit))";
         let _ = Command::new("cmd")
             .env("GAZOU_DIR", &dir)
             .raw_arg(script)
