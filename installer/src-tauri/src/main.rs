@@ -5,6 +5,9 @@
 //! "Open with" and in Settings → Default apps), adds shortcuts and an entry in
 //! Settings → Apps. No administrator rights are needed. The same exe, copied
 //! next to Gazou as "Uninstall Gazou.exe", removes everything again.
+//!
+//! `--silent` installs (or, with `--uninstall`, removes) without showing anything, for package
+//! managers such as winget. The exit code is 0 on success.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use serde::{Deserialize, Serialize};
@@ -29,7 +32,10 @@ const PROGID: &str = "Gazou.Image";
 const CAPABILITIES: &str = r"Software\Gazou\Capabilities";
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Gazou";
 const IDENTIFIER: &str = "app.gazou.viewer";
-const EXTS: &[&str] = &["jpg", "jpeg", "jfif", "jpe", "png", "gif", "webp", "avif", "bmp", "dib", "ico", "tif", "tiff", "svg"];
+const EXTS: &[&str] = &[
+    "jpg", "jpeg", "jfif", "jpe", "png", "gif", "webp", "avif", "bmp", "dib", "ico", "tif", "tiff", "svg", "heic", "heif", "cr2", "cr3", "nef", "arw",
+    "dng", "orf", "rw2", "raf",
+];
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
@@ -267,6 +273,7 @@ fn register(dir: &Path, exe: &Path) -> std::io::Result<()> {
     u.set_value("DisplayIcon", &exe_s)?;
     u.set_value("InstallLocation", &dir.display().to_string())?;
     u.set_value("UninstallString", &format!("\"{}\" --uninstall", dir.join(UNINSTALLER).display()))?;
+    u.set_value("QuietUninstallString", &format!("\"{}\" --uninstall --silent", dir.join(UNINSTALLER).display()))?;
     u.set_value("EstimatedSize", &((PAYLOAD.len() * 2 / 1024) as u32))?;
     u.set_value("NoModify", &1u32)?;
     u.set_value("NoRepair", &1u32)?;
@@ -355,6 +362,11 @@ fn open_default_apps() -> Result<(), String> {
 
 #[tauri::command]
 fn quit(app: AppHandle, state: State<AppState>) {
+    remove_folder_later(&state);
+    app.exit(0);
+}
+
+fn remove_folder_later(state: &AppState) {
     if let Some(dir) = state.cleanup.lock().unwrap().take() {
         // Once this process has exited, remove the install folder and the uninstaller in it.
         // Retries for up to ~30 s in case the exe is still locked, and stops early if Gazou.exe
@@ -368,7 +380,6 @@ fn quit(app: AppHandle, state: State<AppState>) {
             .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
             .spawn();
     }
-    app.exit(0);
 }
 
 fn main() {
@@ -383,10 +394,30 @@ fn main() {
         Mode::Install
     };
 
+    let silent = has("--silent") || has("/S") || has("/silent");
+
     tauri::Builder::default()
         .manage(AppState { mode, cleanup: Mutex::new(None) })
         .invoke_handler(tauri::generate_handler![info, install, uninstall, launch, open_default_apps, quit])
         .setup(move |app| {
+            if silent {
+                // No window: do the work on a thread, then exit with its result.
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let result = match mode {
+                        Mode::Uninstall => do_uninstall(&handle, UninstallOpts { purge: false }),
+                        _ => {
+                            let keep_desktop = desktop_link().map(|p| p.exists()).unwrap_or(false);
+                            do_install(&handle, InstallOpts { desktop: keep_desktop, wait: true })
+                        }
+                    };
+                    if let Some(state) = handle.try_state::<AppState>() {
+                        remove_folder_later(&state);
+                    }
+                    handle.exit(if result.is_ok() { 0 } else { 1 });
+                });
+                return Ok(());
+            }
             let config = app.config().app.windows.first().cloned().expect("window config");
             // Keep the setup's WebView data out of the user's profile and out of the install folder.
             let data = std::env::temp_dir().join("gazou-setup-webview");

@@ -10,13 +10,17 @@ export const ext = (p: string) => (p.match(/\.([^.\\/]+)$/)?.[1] ?? '').toLowerC
 export const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 export const dirName = (p: string) => p.replace(/[\\/][^\\/]*$/, '');
 
-const UNSUPPORTED = new Set(['heic', 'heif', 'cr2', 'cr3', 'nef', 'arw', 'dng', 'orf', 'rw2', 'raf']);
-export const canView = (p: string) => !UNSUPPORTED.has(ext(p));
+export const RAW = ['cr2', 'cr3', 'nef', 'arw', 'dng', 'orf', 'rw2', 'raf'];
+/** Formats the webview can't draw: Gazou converts them once (TIFF, HEIC, camera RAW). */
+const CONVERTED = new Set(['tif', 'tiff', 'heic', 'heif', ...RAW]);
+export const needsConvert = (p: string) => CONVERTED.has(ext(p));
+export const canView = (_p: string) => true;
 const JPEG = new Set(['jpg', 'jpeg', 'jfif', 'jpe']);
 export const isJpeg = (p: string) => JPEG.has(ext(p));
-/** Formats whose pixels Gazou can rotate, edit and save. */
-export const canEdit = (p: string) => ['jpg', 'jpeg', 'jfif', 'jpe', 'png', 'webp', 'bmp', 'dib', 'tif', 'tiff'].includes(ext(p));
-export const canRotateOnDisk = (p: string) => canEdit(p);
+/** Formats whose pixels Gazou can write back to the same file (rotate on disk, Save). */
+export const canRotateOnDisk = (p: string) => ['jpg', 'jpeg', 'jfif', 'jpe', 'png', 'webp', 'bmp', 'dib', 'tif', 'tiff'].includes(ext(p));
+/** Formats Gazou can edit: those, plus photos it converts (saved as a new JPEG with Save as). */
+export const canEdit = (p: string) => canRotateOnDisk(p) || ['heic', 'heif', 'avif', ...RAW].includes(ext(p));
 
 /** URL for the webview, cache-busted by modified time so a rotated file reloads. */
 // The open folder's fast address (see src-tauri/src/folderhost.rs). Other files use the asset protocol.
@@ -27,15 +31,34 @@ export const serveFolder = (f: Folder) => { served = f.base ? { dir: dirKey(f.fo
 // public/early.js builds the same URL for the launch image, so keep the two in step.
 export const fileUrl = (path: string, version: number) =>
   (served && dirKey(dirName(path)) === served.dir ? served.base + encodeURIComponent(baseName(path)) : convertFileSrc(path)) + `?v=${version}`;
+/** The URL the webview shows for a file, converting it first if it must (TIFF, HEIC, RAW). */
+export const viewUrl = async (e: Entry): Promise<string> =>
+  (needsConvert(e.path) ? `${convertFileSrc(await api.viewable(e.path))}?v=${e.modified}` : fileUrl(e.path, e.modified));
+
+export type SortBy = 'windows' | 'name' | 'taken' | 'modified' | 'size' | 'type';
+export type Sort = { by: SortBy; desc: boolean };
+export type Rating = { flag: 0 | 1 | 2; stars: number };
+export type Keep = 'all' | 'nolocation' | 'none';
 
 export const api = {
   launchPath: () => invoke<string | null>('launch_path'),
-  listFolder: (path: string) => invoke<Folder>('list_folder', { path }),
+  listFolder: (path: string, sort?: Sort) => invoke<Folder>('list_folder', { path, sort }),
   fileInfo: (path: string) => invoke<Info>('file_info', { path }),
   thumbnail: (path: string) => invoke<string>('thumbnail', { path }),
   viewable: (path: string) => invoke<string>('viewable', { path }),
   rotateFile: (path: string, turns: number) => invoke<Saved>('rotate_file', { path, turns }),
-  saveImage: (path: string, bytes: Uint8Array) => invoke<Saved>('save_image', bytes, { headers: { path: encodeURIComponent(path) } }),
+  /** `source`: the file the edit started from, whose photo information a saved JPEG keeps (`keep`). */
+  saveImage: (path: string, bytes: Uint8Array, source?: string, keep: Keep = 'all') => invoke<Saved>('save_image', bytes, {
+    headers: { path: encodeURIComponent(path), ...(source ? { source: encodeURIComponent(source) } : {}), meta: keep },
+  }),
+  copyPng: (bytes: Uint8Array) => invoke<void>('copy_png', bytes),
+  pasteClipboard: () => invoke<string | null>('paste_clipboard'),
+  appPaths: () => invoke<{ pasted: string; pictures: string | null }>('app_paths'),
+  openStore: (codec: 'heif' | 'hevc' | 'raw') => invoke<void>('open_store', { codec }),
+  ratings: (folder: string) => invoke<Record<string, Rating>>('ratings', { folder }),
+  setRating: (path: string, rating: Rating) => invoke<void>('set_rating', { path, rating }),
+  /** Starts dragging the file out to another app; resolves when it's dropped (true) or cancelled. */
+  dragOut: (path: string) => invoke<boolean>('drag_out', { path }),
   deleteToTrash: (path: string) => invoke<void>('delete_to_trash', { path }),
   restoreFromTrash: (path: string) => invoke<void>('restore_from_trash', { path }),
   deletePermanently: (path: string) => invoke<void>('delete_permanently', { path }),

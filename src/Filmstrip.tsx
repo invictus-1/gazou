@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { api, canView, Entry } from './api';
+import { api, canView, Entry, Rating } from './api';
+import { Icon } from './ui';
 
 // Thumbnails are made by the backend (cached on disk). Newest requests go first, so whatever
 // is on screen now loads before what was scrolled past; at most 3 decode at once.
@@ -34,7 +35,10 @@ function requestThumb(key: string, path: string, done: (u: string | null) => voi
   return () => { const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1); };
 }
 
-const Thumb = memo(function Thumb({ entry, current, onSelect, index }: { entry: Entry; current: boolean; index: number; onSelect: (i: number) => void }) {
+const Thumb = memo(function Thumb({ entry, current, onSelect, index, flag, stars, onDragOut }: {
+  entry: Entry; current: boolean; index: number; onSelect: (i: number) => void; flag: number; stars: number; onDragOut?: (path: string) => void;
+}) {
+  const press = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
   const ref = useRef<HTMLButtonElement>(null);
   const key = entry.path + '|' + entry.modified;
   const [url, setUrl] = useState<string | null>(() => cache.get(key) ?? null);
@@ -59,18 +63,36 @@ const Thumb = memo(function Thumb({ entry, current, onSelect, index }: { entry: 
   }, [current]);
 
   return (
-    <button ref={ref} type="button" role="option" className="gz-thumb app-thumb" aria-current={current} aria-selected={current}
-      title={entry.name} tabIndex={-1} onClick={() => onSelect(index)}>
+    <button ref={ref} type="button" role="option" className={'gz-thumb app-thumb' + (flag === 2 ? ' is-rejected' : '')} aria-current={current} aria-selected={current}
+      title={entry.name} tabIndex={-1}
+      onPointerDown={(e) => { if (e.button === 0) press.current = { x: e.clientX, y: e.clientY, dragged: false }; }}
+      onPointerMove={(e) => {
+        const pr = press.current;
+        if (pr && !pr.dragged && onDragOut && Math.hypot(e.clientX - pr.x, e.clientY - pr.y) > 8) { pr.dragged = true; onDragOut(entry.path); }
+      }}
+      onClick={() => { if (!press.current?.dragged) onSelect(index); press.current = null; }}>
       {url ? <img src={url} alt="" draggable={false} /> : <span className="app-thumb-blank">{entry.name.split('.').pop()?.toUpperCase()}</span>}
+      {(flag > 0 || stars > 0) && (
+        <span className="app-thumb-badges">
+          {flag === 1 && <Icon name="pick" className="app-flag-pick" />}
+          {flag === 2 && <Icon name="reject" className="app-flag-reject" />}
+          {stars > 0 && <span className="app-thumb-stars">★{stars}</span>}
+        </span>
+      )}
     </button>
   );
 });
 
-export function Filmstrip({ files, index, onSelect }: { files: Entry[]; index: number; onSelect: (i: number) => void }) {
+export function Filmstrip({ files, index, onSelect, ratings, onDragOut }: {
+  files: Entry[]; index: number; onSelect: (i: number) => void; ratings: Record<string, Rating>; onDragOut?: (path: string) => void;
+}) {
   return (
     <div className="gz-film" role="listbox" aria-label="Images in folder" aria-orientation="horizontal"
       onWheel={(e) => { e.currentTarget.scrollLeft += e.deltaY + e.deltaX; }}>
-      {files.map((f, i) => <Thumb key={f.path} entry={f} index={i} current={i === index} onSelect={onSelect} />)}
+      {files.map((f, i) => {
+        const r = ratings[f.name.toLowerCase()];
+        return <Thumb key={f.path} entry={f} index={i} current={i === index} onSelect={onSelect} flag={r?.flag ?? 0} stars={r?.stars ?? 0} onDragOut={onDragOut} />;
+      })}
     </div>
   );
 }

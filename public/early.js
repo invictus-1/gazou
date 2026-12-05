@@ -7,8 +7,16 @@
   if (!core) return;
   var viewable = /\.(jpe?g|jfif|jpe|png|gif|webp|avif|bmp|ico|svg)$/i;
   var early = { image: null };
+  // The folder order the user chose (src/prefs.ts), so the listing matches the app's.
+  var sort;
+  try {
+    var prefs = JSON.parse(localStorage.getItem('gazou.prefs') || '{}');
+    sort = { by: prefs.sortBy || 'windows', desc: !!prefs.sortDesc };
+  } catch (e) {
+    sort = { by: 'windows', desc: false };
+  }
   early.folder = core.invoke('launch_path').then(function (p) {
-    return p ? core.invoke('list_folder', { path: p }) : null;
+    return p ? core.invoke('list_folder', { path: p, sort: sort }) : null;
   });
   early.folder.then(function (f) {
     var e = f && f.files[f.index];

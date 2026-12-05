@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getVersion } from '@tauri-apps/api/app';
-import { api, DefaultStatus, errText, WindowMode } from './api';
+import { api, DefaultStatus, errText, SortBy, WindowMode } from './api';
 import { Prefs } from './prefs';
 import { autoUpdateOn, setAutoUpdate } from './Updates';
 import { Button, Dialog, Icon, SegmentedControl } from './ui';
@@ -22,6 +22,10 @@ export const THEMES: Array<{ value: Named; label: string; light?: boolean }> = [
 ];
 export const isTheme = (t: unknown): t is Theme => t === 'system' || THEMES.some((x) => x.value === t);
 export const isLightTheme = (t: Named) => !!THEMES.find((x) => x.value === t)?.light;
+
+export const SORTS: Array<[SortBy, string]> = [
+  ['windows', 'Same as File Explorer'], ['name', 'Name'], ['taken', 'Date taken'], ['modified', 'Date modified'], ['size', 'Size'], ['type', 'Type'],
+];
 
 /** Swatches drawn in each theme's own colours: a toolbar, a photo and the accent. */
 function ThemePicker({ value, onChange }: { value: Theme; onChange: (t: Theme) => void }) {
@@ -180,6 +184,25 @@ export function SettingsDialog(p: {
           <Row label="Slideshow speed">
             <SegmentedControl<string> label="Slideshow speed" value={String(p.prefs.slideshowSeconds)} onChange={(v) => set('slideshowSeconds')(Number(v))}
               options={[2, 4, 6, 10].map((s) => ({ value: String(s), label: `${s} s` }))} />
+          </Row>
+        </section>
+
+        <section className="app-set-section">
+          <h3>Folder</h3>
+          <Row label="Sort images by" desc={p.prefs.sortBy === 'windows'
+            ? 'In the order the File Explorer window showing the folder uses, whatever you sorted it by there. With no window open, by name like Explorer.'
+            : 'The order ← and → go through the folder.'}>
+            <select className="app-select" aria-label="Sort images by" value={p.prefs.sortBy} onChange={(e) => set('sortBy')(e.target.value as SortBy)}>
+              {SORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </Row>
+          {p.prefs.sortBy !== 'windows' && (
+            <Row label="Reverse order" desc="Newest, largest or Z first.">
+              <Switch label="Reverse order" checked={p.prefs.sortDesc} onChange={set('sortDesc')} />
+            </Row>
+          )}
+          <Row label="Move on after Pick or Reject" desc="P and X mark the image and go to the next one, for sorting through a shoot quickly.">
+            <Switch label="Move on after Pick or Reject" checked={p.prefs.advanceOnFlag} onChange={set('advanceOnFlag')} />
           </Row>
         </section>
 

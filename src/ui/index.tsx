@@ -47,6 +47,26 @@ const ICONS = {
   settings: [C(12, 12, 3), 'M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z'],
   download: ['M12 4v11', 'M7.5 10.5 12 15l4.5-4.5', 'M5 19.5h14'],
   external: ['M14 4h6v6M20 4l-8.5 8.5', 'M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'],
+  markup: ['M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 3L8 18.5z', 'M13.5 7l3 3', 'M13 20h7'],
+  pen: ['M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 3L8 18.5z', 'M13.5 7l3 3'],
+  highlighter: ['M9 15l-2.5 2.5V20h3l2.5-2.5', 'M9 15l7.5-10.5 4 3L13 17.5z', 'M4 20h16'],
+  arrow: ['M5 19 18 6', 'M10 6h8v8'],
+  square: ['M5 5h14v14H5z'],
+  circle: [C(12, 12, 7.5)],
+  text: ['M5 6.5V5h14v1.5', 'M12 5v14', 'M9.5 19h5'],
+  blur: ['F:' + C(7, 7, 1.25), 'F:' + C(12, 7, 1.25), 'F:' + C(17, 7, 1.25), 'F:' + C(7, 12, 1.25), 'F:' + C(12, 12, 1.25), 'F:' + C(17, 12, 1.25), 'F:' + C(7, 17, 1.25), 'F:' + C(12, 17, 1.25), 'F:' + C(17, 17, 1.25)],
+  eraser: ['M8.5 19.5h11', 'M4.6 14.6l9.5-9.5a2 2 0 0 1 2.8 0l2 2a2 2 0 0 1 0 2.8l-9.4 9.6H8.6z', 'M9.5 9.5l5 5'],
+  pick: [C(12, 12, 8.5), 'M8.25 12.25l2.5 2.5 5-5.25'],
+  reject: [C(12, 12, 8.5), 'M9 9l6 6M15 9l-6 6'],
+  star: ['M12 3.75l2.5 5.3 5.75.7-4.25 4 1.1 5.75L12 16.7l-5.1 2.8 1.1-5.75-4.25-4 5.75-.7z'],
+  'star-filled': ['F:M12 3.75l2.5 5.3 5.75.7-4.25 4 1.1 5.75L12 16.7l-5.1 2.8 1.1-5.75-4.25-4 5.75-.7z'],
+  filter: ['M4 5.5h16l-6.25 7.25V18.5l-3.5 1.5v-7.25z'],
+  compare: ['M3.5 5h7.5v14H3.5zM13 5h7.5v14H13z'],
+  eyedropper: ['M14.5 4.5l5 5', 'M17 7l2-2a1.4 1.4 0 0 0-2-2l-2 2', 'M15.5 8.5 7 17l-3 1 1-3 8.5-8.5'],
+  paste: ['M9 4.5h6v3H9z', 'M15 5.5h2.5a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1H9'],
+  export: ['M12 15V4', 'M7.5 8.5 12 4l4.5 4.5', 'M5 13v6.5h14V13'],
+  pin: ['M9 4h6', 'M10 4v6l-3 3.5h10L14 10V4', 'M12 13.5V20'],
+  blank: [],
 } as const;
 export type IconName = keyof typeof ICONS;
 
@@ -199,15 +219,19 @@ export function MetaList({ rows }: { rows: Array<[string, React.ReactNode]> }) {
 }
 
 /* ---------- ContextMenu ---------- */
-export type MenuItem = { icon: IconName; label: string; shortcut?: string; danger?: boolean; disabled?: boolean; run: () => void } | '-';
+export type MenuItem =
+  | { icon: IconName; label: string; shortcut?: string; danger?: boolean; disabled?: boolean; checked?: boolean; keepOpen?: boolean; run: () => void }
+  | { header: string }
+  | '-';
 export function ContextMenu({ items, style, onDone }: { items: MenuItem[]; style?: React.CSSProperties; onDone: () => void }) {
   return (
     <div className="gz-menu" role="menu" style={style} onContextMenu={(e) => e.preventDefault()}>
       {items.map((it, i) =>
-        it === '-' ? <div key={i} className="gz-menu-sep" role="separator" /> : (
-          <button key={i} type="button" role="menuitem" disabled={it.disabled} className={cx('gz-menu-item', it.danger && 'gz-menu-item-danger')}
-            onClick={() => { onDone(); it.run(); }} autoFocus={i === 0}>
-            <Icon name={it.icon} /><span className="gz-menu-item-label">{it.label}</span>{it.shortcut && <Kbd keys={it.shortcut} />}
+        it === '-' ? <div key={i} className="gz-menu-sep" role="separator" /> : 'header' in it ? <div key={i} className="gz-menu-head">{it.header}</div> : (
+          <button key={i} type="button" role={it.checked == null ? 'menuitem' : 'menuitemradio'} aria-checked={it.checked} disabled={it.disabled}
+            className={cx('gz-menu-item', it.danger && 'gz-menu-item-danger')}
+            onClick={() => { if (!it.keepOpen) onDone(); it.run(); }} autoFocus={i === 0 || (i === 1 && typeof items[0] === 'object' && 'header' in items[0])}>
+            <Icon name={it.checked ? 'check' : it.icon} /><span className="gz-menu-item-label">{it.label}</span>{it.shortcut && <Kbd keys={it.shortcut} />}
           </button>
         ))}
     </div>

@@ -1,0 +1,227 @@
+// End-to-end checks of a built Gazou: starts it on a copy of tests/fixtures, drives it through
+// WebView2's DevTools protocol (keys, mouse, reading the page) and reports each check.
+//
+//   node tests/e2e/run.mjs path\to\gazou.exe
+//
+// The app runs with its own WebView2 profile and data folder in a temporary directory, so the
+// settings and ratings of an installed Gazou aren't touched. Checks that write to the clipboard
+// only run with GAZOU_E2E_CLIPBOARD=1 (CI sets it), so a local run leaves your clipboard alone.
+import { spawn, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const exe = path.resolve(process.argv[2] ?? 'src-tauri/target/release/gazou.exe');
+const here = path.dirname(fileURLToPath(import.meta.url));
+const port = 9400 + Math.floor(Math.random() * 400);
+const clipboard = process.env.GAZOU_E2E_CLIPBOARD === '1';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gazou-e2e-'));
+const dir = path.join(tmp, 'photos');
+fs.mkdirSync(dir);
+for (const f of fs.readdirSync(path.join(here, '..', 'fixtures'))) {
+  if (!f.endsWith('.py') && !f.endsWith('.md')) fs.copyFileSync(path.join(here, '..', 'fixtures', f), path.join(dir, f));
+}
+const has = (f) => fs.existsSync(path.join(dir, f));
+
+const app = spawn(exe, [path.join(dir, '01-photo.jpg')], {
+  env: {
+    ...process.env,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+    WEBVIEW2_USER_DATA_FOLDER: path.join(tmp, 'webview'),
+    GAZOU_DATA_DIR: path.join(tmp, 'data'),
+  },
+  stdio: 'ignore',
+});
+
+const results = [];
+const check = (name, ok, detail = '') => {
+  results.push({ name, ok });
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + String(detail).slice(0, 140) : ''}`);
+};
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let ws;
+try {
+  let list;
+  for (let i = 0; i < 300; i++) {
+    try {
+      list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+      if (list.find((t) => t.type === 'page' && t.url.includes('tauri.localhost'))) break;
+    } catch { /* not up yet */ }
+    await wait(100);
+  }
+  const page = list?.find((t) => t.type === 'page' && t.url.includes('tauri.localhost'));
+  if (!page) throw new Error('Gazou did not start (no DevTools page)');
+  ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((r, j) => { ws.addEventListener('open', r); ws.addEventListener('error', j); });
+  let id = 0;
+  const pending = new Map();
+  ws.addEventListener('message', (m) => { const d = JSON.parse(m.data); if (pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); } });
+  const send = (method, params = {}) => new Promise((r) => { const i = ++id; pending.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+  const ev = async (expr) => {
+    const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+    return r.result?.result?.value ?? r.result?.exceptionDetails?.exception?.description;
+  };
+  const KEYS = { ArrowRight: [39, 'ArrowRight'], ArrowLeft: [37, 'ArrowLeft'], Escape: [27, 'Escape'], Delete: [46, 'Delete'], Home: [36, 'Home'], End: [35, 'End'], Enter: [13, 'Enter'], F5: [116, 'F5'] };
+  async function key(k, mods = []) {
+    const modifiers = (mods.includes('shift') ? 8 : 0) | (mods.includes('ctrl') ? 2 : 0);
+    const digit = /^[0-9]$/.test(k);
+    const [code, codeName] = KEYS[k] ?? [k.toUpperCase().charCodeAt(0), digit ? 'Digit' + k : 'Key' + k.toUpperCase()];
+    const text = k.length === 1 && !mods.includes('ctrl') ? k : undefined;
+    await send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key: k, code: codeName, windowsVirtualKeyCode: code, modifiers, text });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: k, code: codeName, windowsVirtualKeyCode: code, modifiers });
+  }
+  const mouse = (type, x, y, button = 'left', extra = {}) => send('Input.dispatchMouseEvent', { type, x, y, button, clickCount: 1, ...extra });
+  async function drag(x1, y1, x2, y2) {
+    await mouse('mouseMoved', x1, y1, 'none');
+    await mouse('mousePressed', x1, y1, 'left');
+    for (let i = 1; i <= 10; i++) await mouse('mouseMoved', x1 + ((x2 - x1) * i) / 10, y1 + ((y2 - y1) * i) / 10, 'left', { buttons: 1 });
+    await mouse('mouseReleased', x2, y2, 'left');
+  }
+  const title = () => ev("document.querySelector('.gz-filetitle')?.title ?? ''");
+  const toast = () => ev("document.querySelector('.app-toast')?.textContent ?? ''");
+  const imgSrc = () => ev("[...document.querySelectorAll('.gz-stage img')].map(i => i.src).pop() ?? ''");
+  const film = () => ev("[...document.querySelectorAll('.gz-film .gz-thumb')].map(b => b.title).join(',')");
+  const until = async (fn, ms = 4000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await wait(100); } return v; };
+  const imgRect = () => ev("(() => { const r = [...document.querySelectorAll('.gz-stage img.app-img')].pop()?.getBoundingClientRect(); return r && { x: r.x, y: r.y, w: r.width, h: r.height }; })()");
+
+  await until(async () => (await imgSrc()).length > 0, 8000);
+  check('opens the launch image from a mapped drive', (await imgSrc()).includes('gazou.example'), await imgSrc());
+  check('lists the folder by name when no Explorer window shows it', (await film()).startsWith('01-photo.jpg,02-photo.jpg,03-photo.jpg'), await film());
+
+  await ev("location.href = 'https://example.com/'; 1");
+  await wait(1500);
+  check('refuses to navigate away from Gazou', (await ev('location.host')) === 'tauri.localhost', await ev('location.href'));
+  await until(async () => (await imgSrc()).length > 0, 8000);
+
+  // Rotation is written to the JPEG, and undone.
+  await key('r');
+  check('rotates and saves a JPEG', /Rotated and saved/.test(await until(toast)), await toast());
+  await key('z', ['ctrl']); await wait(1200);
+
+  // Sort by date taken (from the fixtures' EXIF: 02, 03, 01).
+  await ev("localStorage.setItem('gazou.prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('gazou.prefs') || '{}'), sortBy: 'taken' })); location.reload(); 1");
+  await until(async () => (await film()).length > 0, 8000);
+  await wait(800);
+  check('sorts by date taken', (await film()).startsWith('02-photo.jpg,03-photo.jpg,01-photo.jpg'), await film());
+  await ev("localStorage.setItem('gazou.prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('gazou.prefs') || '{}'), sortBy: 'name' })); location.reload(); 1");
+  await until(async () => (await film()).length > 0, 8000);
+  await wait(800);
+
+  // Camera RAW: the embedded preview, turned the way the camera was held (portrait).
+  if (has('05-camera.nef')) {
+    await key('Home'); await wait(300);
+    for (let i = 0; i < 4; i++) { await key('ArrowRight'); await wait(250); }
+    await until(async () => (await title()).includes('05-camera'));
+    await until(async () => (await imgSrc()).includes('converted'), 6000);
+    const dims = await ev("(() => { const i = [...document.querySelectorAll('.gz-stage img.app-img')].pop(); return i ? i.naturalWidth + 'x' + i.naturalHeight : ''; })()");
+    check('shows a RAW file through its embedded preview, upright', dims === '2000x3000', `${await title()} ${dims}`);
+  }
+
+  // HEIC: shown through Windows' codec, or a clear message when the codec isn't installed.
+  if (has('06-photo.heic')) {
+    await key('End'); await wait(300);
+    await until(async () => (await title()).includes('06-photo'));
+    const shown = await until(async () => (await imgSrc()).includes('converted') || /HEIC/.test(await toast()), 8000);
+    if ((await imgSrc()).includes('converted')) {
+      await wait(400);
+      const dims = await ev("(() => { const i = [...document.querySelectorAll('.gz-stage img.app-img')].pop(); return i ? i.naturalWidth + 'x' + i.naturalHeight : ''; })()");
+      check('shows HEIC upright', dims === '1200x1600', dims);
+    } else {
+      check('explains the missing HEIC codec', !!shown, await toast());
+    }
+  }
+
+  // Pick moves on; a filter shows only picks.
+  await key('Home'); await wait(600);
+  await key('p'); await wait(600);
+  check('Pick marks the image and moves on', (await title()).includes('02-photo'), await title());
+  const ratingsFile = path.join(tmp, 'data', 'ratings.json');
+  check('ratings are saved in Gazou\'s data folder', fs.existsSync(ratingsFile) && fs.readFileSync(ratingsFile, 'utf8').includes('01-photo.jpg'));
+  await ev("document.querySelector('[aria-label=\"Sort and filter\"]').click(); 1"); await wait(300);
+  await ev("[...document.querySelectorAll('.gz-menu-item')].find(b => b.textContent.startsWith('Picks')).click(); 1"); await wait(600);
+  check('the Picks filter shows only picks', (await film()) === '01-photo.jpg', await film());
+  await ev("document.querySelector('[aria-label=\"Sort and filter\"]').click(); 1"); await wait(300);
+  await ev("[...document.querySelectorAll('.gz-menu-item')].find(b => b.textContent.startsWith('All images')).click(); 1"); await wait(600);
+  await key('5', ['ctrl']); await wait(300);
+  check('Ctrl+5 gives five stars', (await ev("document.querySelectorAll('.app-star.is-on').length")) === 5);
+
+  // Markup: a rectangle, then undo.
+  await key('Home'); await wait(800);
+  await key('m'); await wait(300);
+  check('M opens the markup tools', !!(await ev("!!document.querySelector('.app-markbar')")));
+  await ev("document.querySelector('[aria-label^=\"Rectangle\"]').click(); 1");
+  const r = await imgRect();
+  await drag(r.x + r.w * 0.2, r.y + r.h * 0.2, r.x + r.w * 0.6, r.y + r.h * 0.6);
+  await wait(300);
+  check('draws a rectangle', (await ev("document.querySelectorAll('.app-marks-svg g[data-mark]').length")) === 1);
+  await ev("document.querySelector('[aria-label=\"Text\"]').click(); 1");
+  await mouse('mousePressed', r.x + r.w * 0.3, r.y + r.h * 0.75); await mouse('mouseReleased', r.x + r.w * 0.3, r.y + r.h * 0.75);
+  await wait(200);
+  await send('Input.insertText', { text: 'Hello' });
+  await key('Enter'); await wait(300);
+  check('adds text', (await ev("[...document.querySelectorAll('.app-marks-svg text')].map(t => t.textContent).join()")) === 'Hello');
+  if (clipboard) {
+    await key('c', ['ctrl']);
+    check('Ctrl+C copies the edited image', /Copied the edited image/.test(await until(toast)), await toast());
+  }
+  await key('z', ['ctrl']); await wait(200);
+  check('Ctrl+Z removes the last mark', (await ev("document.querySelectorAll('.app-marks-svg text').length")) === 0);
+  // Saving keeps the photo's EXIF (camera, GPS) with the orientation reset.
+  await key('Escape'); await wait(200);
+  await key('s', ['ctrl']);
+  check('saves the marked-up JPEG', /Saved 01-photo/.test(await until(toast)), await toast());
+  const saved = fs.readFileSync(path.join(dir, '01-photo.jpg'));
+  check('the saved JPEG keeps its photo information', saved.includes(Buffer.from('TestCam')) && (saved.includes(Buffer.from([0x25, 0x88])) || saved.includes(Buffer.from([0x88, 0x25]))));
+
+  // Export dialog works out a file size.
+  await key('e', ['ctrl']); await wait(300);
+  const estimate = await until(async () => /About \d/.test(await ev("document.querySelector('.app-export-estimate')?.textContent ?? ''")), 6000);
+  check('Export shows the size of the copy', !!estimate, await ev("document.querySelector('.app-export-estimate')?.textContent ?? ''"));
+  await key('Escape'); await wait(200);
+
+  // Colour picker: a magnifier follows the cursor.
+  await key('k'); await wait(200);
+  const r2 = await imgRect();
+  await mouse('mouseMoved', r2.x + r2.w / 2, r2.y + r2.h / 2, 'none'); await wait(200);
+  check('K shows the colour picker', /#[0-9a-f]{6}/.test(await ev("document.querySelector('.app-loupe-hex')?.textContent ?? ''")), await ev("document.querySelector('.app-loupe-hex')?.textContent ?? ''"));
+  await key('Escape'); await wait(200);
+
+  // Compare: two panes, the right one follows ← →.
+  await key('s'); await wait(800);
+  const panes = () => ev("[...document.querySelectorAll('.app-compare-name')].map(n => n.textContent).join(',')");
+  check('S compares side by side', (await panes()) === '01-photo.jpg,02-photo.jpg', await panes());
+  await key('ArrowRight'); await wait(600);
+  check('← → change the right side', (await panes()) === '01-photo.jpg,03-photo.jpg', await panes());
+  await key('Escape'); await wait(400);
+
+  // Reject, then move rejects to the Recycle Bin, then undo.
+  await key('x'); await wait(500);
+  await ev("document.querySelector('[aria-label=\"Sort and filter\"]').click(); 1"); await wait(300);
+  await ev("[...document.querySelectorAll('.gz-menu-item')].find(b => b.textContent.startsWith('Move rejects')).click(); 1"); await wait(300);
+  await ev("[...document.querySelectorAll('[role=dialog] button')].find(b => /Recycle/.test(b.textContent)).click(); 1");
+  await until(async () => /Moved 1 rejected/.test(await toast()));
+  check('moves rejects to the Recycle Bin', !has('03-photo.jpg') && !(await film()).includes('03-photo'), await film());
+  await key('z', ['ctrl']);
+  await until(async () => (await film()).includes('03-photo'), 5000);
+  check('Ctrl+Z brings them back', has('03-photo.jpg'), await film());
+
+  if (clipboard) {
+    // Paste: a copied picture opens as a new image.
+    execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile('${path.join(dir, '04-still.png').replace(/'/g, "''")}'))`]);
+    await key('v', ['ctrl']);
+    check('Ctrl+V opens a copied picture', /^Pasted /.test(await until(async () => ((await title()).startsWith('Pasted ') ? await title() : ''), 6000)), await title());
+  }
+} catch (e) {
+  check('run', false, e?.message ?? e);
+} finally {
+  try { ws?.close(); } catch { /* closed */ }
+  app.kill();
+  await wait(500);
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* still locked: the OS cleans temp */ }
+}
+const failed = results.filter((r) => !r.ok).length;
+console.log(`\n${results.length - failed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

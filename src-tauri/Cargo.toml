@@ -27,12 +27,29 @@ arboard = { version = "3", default-features = false, features = ["image-data"] }
 # Checks the signature on downloaded updates (update.rs).
 minisign-verify = "0.2"
 base64 = "0.22"
+# Reads "date taken" for a whole folder in parallel when sorting by it.
+rayon = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem"] }
 # The same versions Tauri's webview (wry) uses, for WebView2's folder mapping (folderhost.rs).
 webview2-com = "0.39"
 windows-core = "0.62"
+# Windows Imaging Component (HEIC and other codecs from the Microsoft Store), Explorer's sort
+# order, and dragging files out of Gazou. The same version Tauri's webview uses.
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Imaging",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Ole",
+  "Win32_System_SystemInformation",
+  "Win32_System_SystemServices",
+  "Win32_System_Variant",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_Shell_PropertiesSystem",
+] }
 
 [profile.release]
 opt-level = 3

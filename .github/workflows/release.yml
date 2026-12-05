@@ -29,7 +29,7 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -49,8 +49,31 @@ jobs:
 
       - run: npm ci
 
+      - name: Rust tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
       - name: Build Gazou and Gazou Setup
         run: npm run setup
+
+      - name: End-to-end tests of the release build
+        env:
+          GAZOU_E2E_CLIPBOARD: "1"
+        run: node tests/e2e/run.mjs src-tauri/target/release/gazou.exe
+
+      - name: Silent install and uninstall (what winget and scripts use)
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA "Programs\Gazou"
+          $key = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Gazou"
+          $p = Start-Process "Gazou Setup.exe" -ArgumentList "--silent" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Silent install exited with $($p.ExitCode)" }
+          if (-not (Test-Path "$dir\Gazou.exe")) { throw "Gazou.exe wasn't installed" }
+          if (-not (Get-ItemProperty $key).QuietUninstallString) { throw "No quiet uninstall registered" }
+          $p = Start-Process "$dir\Uninstall Gazou.exe" -ArgumentList "--uninstall", "--silent" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Silent uninstall exited with $($p.ExitCode)" }
+          if (Test-Path $key) { throw "The uninstall entry is still there" }
+          for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
+          if (Test-Path $dir) { throw "The install folder is still there" }
 
       - name: Name the installer
         id: name

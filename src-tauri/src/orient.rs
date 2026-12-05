@@ -214,6 +214,40 @@ pub fn rotate(file: &[u8], quarter_turns_cw: i32) -> Option<Outcome> {
     }
 }
 
+/// The same JPEG with its orientation set to `o` (patched or added). None if it can't be done
+/// without re-encoding.
+pub fn with_orientation(file: &[u8], o: u16) -> Option<Vec<u8>> {
+    match locate(file)? {
+        Loc::Tag(at, le) => {
+            let mut out = file.to_vec();
+            write_u16(&mut out, at, o, le);
+            Some(out)
+        }
+        Loc::NoExif(insert_at) => {
+            let mut out = Vec::with_capacity(file.len() + 40);
+            out.extend_from_slice(&file[..insert_at]);
+            out.extend_from_slice(&minimal_exif(o));
+            out.extend_from_slice(&file[insert_at..]);
+            Some(out)
+        }
+        Loc::ExifWithoutTag => None,
+    }
+}
+
+/// Where a new APP1 segment goes: after SOI and any JFIF APP0.
+pub fn app1_insert_point(file: &[u8]) -> Option<usize> {
+    if file.len() < 4 || file[0] != 0xFF || file[1] != 0xD8 {
+        return None;
+    }
+    if file[2] == 0xFF && file[3] == 0xE0 && file.len() >= 6 {
+        let len = u16::from_be_bytes([file[4], file[5]]) as usize;
+        if 4 + len <= file.len() {
+            return Some(4 + len);
+        }
+    }
+    Some(2)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

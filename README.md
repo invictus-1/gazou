@@ -27,6 +27,9 @@ No ads, no account, no cloud, no waiting.
 - ⌨️ **The arrow keys always work.** No focus traps, no "click the image first". ← and → move through the folder, sorted the way you'd sort it (`img2` before `img10`).
 - 🔄 **Rotations save themselves.** Press R and it's done. JPEGs are rotated losslessly (only the EXIF orientation changes). Undo is one key away.
 - ✂️ **Quick fixes built in.** Crop, flip, brightness, contrast, saturation and warmth, previewed live. Nothing is saved until you say so.
+- ✏️ **Mark it up.** Pen, highlighter, arrows, boxes, circles, text and blur, straight on the photo. Copy the result with Ctrl+C and paste it into a chat.
+- ⭐ **Sort through a shoot.** Pick (P) or reject (X), give stars, show only the keepers, compare two shots side by side, and send all the rejects to the Recycle Bin at once.
+- 📷 **HEIC and camera RAW.** iPhone photos and RAW files from Canon, Nikon, Sony, Fujifilm and others open like any JPEG.
 - 🎨 **Eight looks.** Dark, light, Midnight, True black (for OLED screens), Forest, Plum, Paper and Rose, or simply match Windows.
 - 🪶 **Small and private.** One ~13 MB installer, no admin rights, no telemetry. The only network call is the optional update check to GitHub.
 - 🔁 **Updates itself, safely.** One click installs the newest release from this page and reopens Gazou. Every update is signed, and Gazou checks the signature before it runs anything.
@@ -69,6 +72,8 @@ No ads, no account, no cloud, no waiting.
 
 Gazou appears in the Start menu, in **Open with**, and in **Settings → Apps**, where you can uninstall it like any other app.
 
+For scripted installs, `Gazou-Setup-x.y.z.exe --silent` installs (or updates) with no window and makes no desktop shortcut; `"%LOCALAPPDATA%\Programs\Gazou\Uninstall Gazou.exe" --uninstall --silent` removes it again.
+
 > Windows SmartScreen may warn about a new, unsigned app. Click **More info → Run anyway**. The installer is built from this repository by GitHub Actions; see [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
 ## Keyboard
@@ -80,34 +85,45 @@ Gazou appears in the Start menu, in **Open with**, and in **Settings → Apps**,
 | <kbd>R</kbd> / <kbd>Shift</kbd>+<kbd>R</kbd> | Rotate right / left, saved automatically |
 | <kbd>H</kbd> <kbd>V</kbd> | Flip horizontal / vertical |
 | <kbd>E</kbd> <kbd>C</kbd> <kbd>I</kbd> | Edit panel, crop, info panel |
+| <kbd>M</kbd> | Markup: draw, arrows, shapes, text, blur |
+| <kbd>K</kbd> | Colour picker with magnifier |
+| <kbd>P</kbd> <kbd>X</kbd> <kbd>U</kbd> | Pick, reject, clear the flag |
+| <kbd>Ctrl</kbd>+<kbd>1</kbd> … <kbd>5</kbd> | Stars (<kbd>Ctrl</kbd>+<kbd>0</kbd> clears) |
+| <kbd>S</kbd> | Compare side by side |
 | <kbd>Ctrl</kbd>+<kbd>S</kbd> | Save (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> Save as) |
+| <kbd>Ctrl</kbd>+<kbd>E</kbd> | Export a copy: resize, convert, leave out location |
+| <kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> | Copy the image with your edits / open a pasted picture |
 | <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Undo, including rotations and deletes |
 | <kbd>Delete</kbd> | Move to Recycle Bin, with Undo |
 | <kbd>F</kbd> / <kbd>F11</kbd> | Fullscreen, with auto-hiding toolbar |
 | <kbd>F5</kbd> | Slideshow (<kbd>Space</kbd> pauses) |
-| <kbd>T</kbd> | Show or hide the filmstrip |
+| <kbd>T</kbd> | Show or hide the filmstrip (<kbd>Ctrl</kbd>+<kbd>T</kbd> keeps Gazou on top) |
 | <kbd>Ctrl</kbd>+<kbd>,</kbd> | Settings |
 
 ## Everything it does
 
 | | |
 | --- | --- |
-| **Formats** | JPEG, PNG, GIF (animated), WebP, AVIF, BMP, TIFF, ICO and SVG. HEIC and camera RAW files are listed in the folder but can't be shown yet. |
+| **Formats** | JPEG, PNG, GIF (animated), WebP, AVIF, BMP, TIFF, ICO, SVG, HEIC/HEIF and camera RAW (CR2, CR3, NEF, ARW, DNG, RAF, ORF and RW2). HEIC uses Windows' own HEIF codec; if it's missing, Gazou offers the free Microsoft Store extension. RAW files show the full-size preview the camera saved inside them, turned the right way up. |
 | **Viewing** | Fit to window (up or down), 100%, wheel zoom toward the cursor, drag to pan, double-click toggles fit / 100%. Neighbours are decoded ahead, one at a time once the current image is up. |
 | **Speed** | Files on local drives are read directly by WebView2 instead of passing through the app, the launch image starts loading before the interface has, and thumbnails wait until the photo you opened is showing. |
-| **Folder** | Natural sort, filmstrip with cached thumbnails (uses the photo's embedded EXIF thumbnail when it can). |
+| **Folder** | Follows the order of the Explorer window showing the folder, so ← → match what you see there. Or sort by name, date modified, date taken, size or type, either way round. Filmstrip with cached thumbnails (uses the photo's embedded EXIF thumbnail when it can). |
+| **Culling** | Pick, reject and 0–5 stars, shown on the filmstrip and kept by Gazou (your files aren't touched). Filter to picks, unflagged, rejects or a star rating; Pick and Reject can move on to the next photo. Delete all rejects in one go, with Undo. Compare two photos side by side with zoom and pan kept in step. |
+| **Markup** | Pen, highlighter, arrow, rectangle, ellipse, text, blur and eraser, eight colours, three sizes, Shift for straight lines and squares. Marks follow crops and rotations, and are saved into the image or copied with it. |
+| **Export** | A copy as JPEG, PNG or WebP, at a chosen quality and long edge (4K, 2560, 1920, 1280…), with its size shown before you save. Keep all photo information, everything but the location, or nothing. Saved JPEGs keep their camera details. |
 | **Rotate** | JPEG: only the EXIF orientation changes, pixels untouched. PNG, WebP, BMP, TIFF: rotated and re-encoded losslessly. Several presses become one write. Can be turned off in Settings. |
 | **Edit** | Flip, crop (free, original, 1:1, 4:3, 16:9), brightness, contrast, saturation, warmth. Never auto-saved. |
-| **Files** | Delete to Recycle Bin with Undo, Shift+Delete for permanent, copy image, copy path, show in folder, open with, set as desktop background. |
-| **Window** | Opens maximized the first time, then the way you left it: same size and place, maximized or fullscreen. Or always maximized, or always fullscreen. |
+| **Files** | Delete to Recycle Bin with Undo, Shift+Delete for permanent, copy image (with your edits), paste a picture or copied files, drag the photo out into another app, copy path, show in folder, open with, set as desktop background. |
+| **Tools** | Histogram, colour picker with a magnifier (copies the hex value), photo location in Info. |
+| **Window** | Opens maximized the first time, then the way you left it: same size and place, maximized or fullscreen. Or always maximized, or always fullscreen. Keep on top with Ctrl+T. |
 | **Settings** | Default viewer status and a shortcut to Windows' Default apps, theme (eight themes, or match Windows), how Gazou opens, filmstrip, enlarge small images, mouse wheel (zoom or next/previous), slideshow speed, auto-save rotations, ask before deleting, automatic update checks. |
 | **Updates** | More → Check for updates… shows the newest release's notes and installs it in one click. It also checks quietly once a day; you can turn that off. |
 
-Not yet: HEIC and camera RAW display. Rotating GIF, animated PNG/WebP, SVG, AVIF and ICO is on screen only.
+Rotating GIF, animated PNG/WebP, SVG, AVIF, ICO, HEIC and RAW is on screen only; save an edited copy to keep it.
 
 ## Privacy
 
-Gazou never uploads your images or anything about them. It makes one kind of network request: asking GitHub for the latest release (once a day, or when you click **Check for updates**). Turn that off in Settings and Gazou works completely offline. Settings, window size and the thumbnail cache stay on your PC.
+Gazou never uploads your images or anything about them. Picks, rejects and stars are kept in Gazou's own data folder, not written into your files. It makes one kind of network request: asking GitHub for the latest release (once a day, or when you click **Check for updates**). Turn that off in Settings and Gazou works completely offline. Settings, window size and the thumbnail cache stay on your PC.
 
 ---
 
@@ -129,6 +145,16 @@ Open a specific image in dev mode:
 ```powershell
 npm run tauri dev -- -- "C:\path\to\photo.jpg"
 ```
+
+### Tests
+
+```powershell
+cargo test --manifest-path src-tauri/Cargo.toml
+npx tauri build --no-bundle
+node tests/e2e/run.mjs src-tauri/target/release/gazou.exe
+```
+
+The Rust tests cover lossless rotation, RAW preview extraction and photo-information handling. `tests/e2e/run.mjs` starts the built app on a copy of `tests/fixtures/` (synthetic photos, a stand-in RAW file and a HEIC) with its own profile, and drives it over the WebView2 debugging port: opening, sorting, rotating, RAW and HEIC, ratings and filters, markup, saving, export, the colour picker, compare and the Recycle Bin. Set `GAZOU_E2E_CLIPBOARD=1` to include the copy and paste checks, which use the clipboard. GitHub Actions runs all of it on every push ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) and before every release.
 
 ### Build the installer
 
@@ -158,10 +184,16 @@ Updates are signed with a minisign key made by `tauri signer generate`. Its publ
 - `src-tauri/src/winstate.rs`: remembers the window's size, place, maximized and fullscreen state
 - `src-tauri/src/update.rs`: update check, download, signature check and hand-off to the setup (`src/Updates.tsx` is its page)
 - `src-tauri/src/defaults.rs`: default viewer status and the Default apps shortcut
+- `src-tauri/src/wic.rs`: HEIC through Windows Imaging Component; `src-tauri/src/rawpreview.rs`: a RAW file's embedded JPEG
+- `src-tauri/src/metadata.rs`: carries EXIF into saved JPEGs, optionally without the location
+- `src-tauri/src/shellorder.rs`: the open Explorer window's sort order; `src-tauri/src/dragout.rs`: dragging a photo into another app
+- `src-tauri/src/ratings.rs`: picks, rejects and stars
 - `src/App.tsx`: app state, keyboard map, menus, dialogs; `src/Settings.tsx`: the Settings page; `src/styles/themes.css`: the themes
 - `public/early.js`: starts loading the launch image before the app's code has loaded
 - `src/Stage.tsx`: fit, zoom and pan; `src/Crop.tsx`: crop box; `src/Filmstrip.tsx`: thumbnails
-- `src/edit.ts`: the edit maths, shared by the on-screen preview and the saved file
+- `src/edit.ts`: the edit maths, shared by the on-screen preview and the saved file; `src/marks.ts`: markup shapes, drawn on screen and into the saved file
+- `src/Markup.tsx`, `src/Compare.tsx`, `src/Export.tsx`, `src/Histogram.tsx`: markup, compare, export and histogram
+- `tests/e2e/run.mjs`, `tests/fixtures/`: end-to-end tests; `winget/`: Windows Package Manager manifests
 - `src/ui/`: the design system's components in TypeScript
 - `installer/src-tauri/src/main.rs`: Gazou Setup (copy, file-type registration, shortcuts, uninstall); `installer/ui/`: its animated screens
 - `docs/screenshots/`: the pictures in this README, taken from the real app with generated sample landscapes

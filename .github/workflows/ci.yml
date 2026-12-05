@@ -1,0 +1,51 @@
+# Tests every push and pull request: type-checks the interface, runs the Rust tests, builds Gazou
+# and drives the built app through tests/e2e/run.mjs (open, rotate, RAW, ratings, markup, save,
+# export, compare, Recycle Bin, paste). Release builds run the same tests (release.yml).
+name: Tests
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - run: npm ci
+
+      - name: Rust tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Gazou (debug, without the optimised release settings)
+        run: npx tauri build --debug --no-bundle -- --locked
+
+      - name: End-to-end tests
+        env:
+          GAZOU_E2E_CLIPBOARD: "1"
+        run: node tests/e2e/run.mjs src-tauri/target/debug/gazou.exe

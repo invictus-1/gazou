@@ -34,6 +34,11 @@ type Props = {
   enlarge?: boolean;
   /** The wheel moves to the next / previous image; Ctrl+wheel still zooms. */
   wheelNavigates?: boolean;
+  /** Colour picker: a magnifier follows the cursor; a click reports the colour under it. */
+  picker?: boolean;
+  onPick?: (hex: string) => void;
+  /** Dragging an image that fits the window starts dragging its file out to other apps. */
+  onDragOut?: () => void;
   children?: React.ReactNode;
 };
 
@@ -125,18 +130,65 @@ export function Stage(p: Props) {
   }
 
   const canPan = dw > box.w + 0.5 || dh > box.h - p.insetTop + 0.5;
+  const outDrag = useRef<{ x: number; y: number } | null>(null);
   function onPointerDown(e: React.PointerEvent) {
-    if (e.button !== 0 || !canPan || p.panLocked) return;
-    if ((e.target as HTMLElement).closest('button, .gz-toolbar, .app-crop')) return;
+    if ((e.target as HTMLElement).closest('button, .gz-toolbar, .app-crop, .app-markbar, input')) return;
+    if (p.picker && e.button === 0 && shown) {
+      const hex = colourAt(e.clientX, e.clientY);
+      if (hex) p.onPick?.(hex);
+      return;
+    }
+    // The middle button pans even while drawing or cropping.
+    const pan = (e.button === 0 && !p.panLocked) || e.button === 1;
+    if (!pan) return;
+    if (!canPan) {
+      if (e.button === 0 && shown && p.onDragOut) outDrag.current = { x: e.clientX, y: e.clientY };
+      return;
+    }
+    e.preventDefault();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     drag.current = { x: e.clientX, y: e.clientY, ox: off.x, oy: off.y };
   }
   function onPointerMove(e: React.PointerEvent) {
+    if (p.picker) setLoupe({ x: e.clientX, y: e.clientY });
+    const o = outDrag.current;
+    if (o && Math.hypot(e.clientX - o.x, e.clientY - o.y) > 8) { outDrag.current = null; p.onDragOut?.(); return; }
     const d = drag.current;
     if (!d) return;
     setOffset(limit({ x: d.ox + e.clientX - d.x, y: d.oy + e.clientY - d.y }));
   }
-  const endDrag = () => { drag.current = null; };
+  const endDrag = () => { drag.current = null; outDrag.current = null; };
+
+  /* ---------- colour picker ---------- */
+  const [loupe, setLoupe] = useState<{ x: number; y: number } | null>(null);
+  useEffect(() => { if (!p.picker) setLoupe(null); }, [p.picker]);
+  /** The image pixel under a point on screen, or null off the image. */
+  function pixelAt(clientX: number, clientY: number) {
+    if (!shown) return null;
+    const r = ref.current!.getBoundingClientRect();
+    let x = clientX - r.left - cx, y = clientY - r.top - cy;
+    // Undo the on-screen rotation, then the scale.
+    const t = ((p.turns % 4) + 4) % 4;
+    for (let i = 0; i < t; i++) [x, y] = [y, -x];
+    const px = Math.floor(x / scale + shown.w / 2), py = Math.floor(y / scale + shown.h / 2);
+    return px >= 0 && py >= 0 && px < shown.w && py < shown.h ? { x: px, y: py } : null;
+  }
+  const sampler = useRef<CanvasRenderingContext2D | null>(null);
+  function colourAt(clientX: number, clientY: number) {
+    const at = pixelAt(clientX, clientY);
+    if (!at || !shown) return null;
+    if (!sampler.current) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 1;
+      sampler.current = c.getContext('2d', { willReadFrequently: true });
+    }
+    const g = sampler.current!;
+    g.clearRect(0, 0, 1, 1);
+    g.drawImage(shown.el, at.x, at.y, 1, 1, 0, 0, 1, 1);
+    const [r, gr, b] = g.getImageData(0, 0, 1, 1).data;
+    return '#' + [r, gr, b].map((v) => v.toString(16).padStart(2, '0')).join('');
+  }
+
 
   function onDoubleClick(e: React.MouseEvent) {
     if (!shown || p.panLocked) return;
@@ -151,19 +203,40 @@ export function Stage(p: Props) {
   // The <img> is laid out at its natural orientation; rotation happens around its centre.
   const w = (shown?.w ?? 0) * scale, h = (shown?.h ?? 0) * scale;
   const cx = box.w / 2 + off.x, cy = p.insetTop + (box.h - p.insetTop) / 2 + off.y;
+  const loupeRef = useRef<HTMLCanvasElement>(null);
+  const loupeAt = loupe && pixelAt(loupe.x, loupe.y);
+  const loupeHex = loupe && loupeAt ? colourAt(loupe.x, loupe.y) : null;
+  useEffect(() => {
+    const c = loupeRef.current;
+    if (!c || !loupeAt || !shown) return;
+    const g = c.getContext('2d')!;
+    g.imageSmoothingEnabled = false;
+    g.clearRect(0, 0, c.width, c.height);
+    const n = 11, cell = c.width / n;
+    g.save();
+    g.translate(c.width / 2, c.height / 2);
+    g.rotate((p.turns * Math.PI) / 2);
+    g.drawImage(shown.el, loupeAt.x - 5, loupeAt.y - 5, n, n, -c.width / 2, -c.height / 2, c.width, c.height);
+    g.restore();
+    g.strokeStyle = '#fff'; g.lineWidth = 2;
+    g.strokeRect(5 * cell, 5 * cell, cell, cell);
+    g.strokeStyle = '#000'; g.lineWidth = 1;
+    g.strokeRect(5 * cell - 1.5, 5 * cell - 1.5, cell + 3, cell + 3);
+  });
   const imgStyle: React.CSSProperties = {
     width: w, height: h, left: cx - w / 2, top: cy - h / 2,
     transform: p.turns ? `rotate(${p.turns * 90}deg)` : undefined,
     filter: adjusting ? `url(#${filterId})` : undefined,
     imageRendering: p.zoom != null && scale > 2 ? 'pixelated' : 'auto', // smooth when fit enlarges a small image
-    cursor: p.panLocked ? 'default' : canPan ? (drag.current ? 'grabbing' : 'grab') : 'default',
+    cursor: p.picker ? 'crosshair' : p.panLocked ? 'default' : canPan ? (drag.current ? 'grabbing' : 'grab') : 'default',
   };
   const rect: ImageRect = { left: cx - dw / 2, top: cy - dh / 2, width: dw, height: dh };
   const error = p.error ?? failed;
 
   return (
     <div ref={ref} className="gz-stage app-stage" onWheel={onWheel} onContextMenu={p.onContextMenu} onDoubleClick={onDoubleClick}
-      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag}>
+      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={endDrag} onPointerCancel={endDrag}
+      onPointerLeave={() => setLoupe(null)} onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}>
       <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden>
         <filter id={filterId} colorInterpolationFilters="sRGB">
           <feColorMatrix type="saturate" values={String(a.sat)} />
@@ -184,6 +257,17 @@ export function Stage(p: Props) {
         <img className={'app-img' + (p.transparent ? ' gz-stage-checker' : '')} src={shown.src} crossOrigin="anonymous" alt="" draggable={false} style={imgStyle} />
       ) : null}
       {shown && !error && p.overlay?.(rect)}
+      {p.picker && loupe && loupeAt && (() => {
+        const r = ref.current!.getBoundingClientRect();
+        const lx = loupe.x - r.left, ly = loupe.y - r.top;
+        const flip = lx + 170 > box.w, below = ly < 170;
+        return (
+          <div className="app-loupe" style={{ left: flip ? lx - 156 : lx + 24, top: below ? ly + 24 : ly - 156 }}>
+            <canvas ref={loupeRef} width={132} height={132} />
+            <span className="app-loupe-hex"><span className="app-loupe-chip" style={{ background: loupeHex ?? 'transparent' }} />{loupeHex} · click to copy</span>
+          </div>
+        );
+      })()}
       <button type="button" className="gz-stage-nav gz-stage-prev" aria-label="Previous image (←)" onClick={p.onPrev} disabled={p.atStart}
         onDoubleClick={(e) => e.stopPropagation()}><Icon name="chevron-left" size={22} /></button>
       <button type="button" className="gz-stage-nav gz-stage-next" aria-label="Next image (→)" onClick={p.onNext} disabled={p.atEnd}

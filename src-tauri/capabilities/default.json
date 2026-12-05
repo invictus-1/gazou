@@ -11,6 +11,7 @@
     "core:window:allow-is-fullscreen",
     "core:window:allow-set-focus",
     "core:window:allow-destroy",
+    "core:window:allow-set-always-on-top",
     "dialog:allow-open",
     "dialog:allow-save"
   ]

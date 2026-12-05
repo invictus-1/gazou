@@ -11,12 +11,18 @@ use std::time::UNIX_EPOCH;
 use tauri::{ipc::Request, AppHandle, Manager};
 
 mod defaults;
+mod dragout;
 mod folderhost;
+mod metadata;
+mod ratings;
+mod rawpreview;
+mod shellorder;
 mod update;
+mod wic;
 mod winstate;
 
-/// Everything Gazou lists in a folder. The webview draws most of these itself;
-/// TIFF is converted once to PNG; HEIC and RAW are listed but not yet decoded.
+/// Everything Gazou lists in a folder. The webview draws most of these itself; TIFF, HEIC and
+/// camera RAW are converted once (see `viewable`).
 const EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "jfif", "jpe", "png", "gif", "webp", "avif", "bmp", "dib", "ico", "svg", "tif", "tiff",
     "heic", "heif", "cr2", "cr3", "nef", "arw", "dng", "orf", "rw2", "raf",
@@ -30,8 +36,16 @@ fn is_image(p: &Path) -> bool {
     EXTENSIONS.contains(&ext_of(p).as_str())
 }
 
+const RAW: &[&str] = &["cr2", "cr3", "nef", "arw", "dng", "orf", "rw2", "raf"];
+fn is_raw(ext: &str) -> bool {
+    RAW.contains(&ext)
+}
+fn is_heif(ext: &str) -> bool {
+    matches!(ext, "heic" | "heif")
+}
+
 /// Commands that change or remove files only touch images, whatever the webview asks for.
-fn require_image(p: &Path) -> Result<(), String> {
+pub(crate) fn require_image(p: &Path) -> Result<(), String> {
     if is_image(p) { Ok(()) } else { Err("Gazou only changes image files.".into()) }
 }
 
@@ -53,7 +67,7 @@ fn mtime_ms(meta: &fs::Metadata) -> u64 {
     meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
     path: String,
@@ -80,11 +94,21 @@ fn launch_path() -> Option<String> {
     Some(std::path::absolute(&p).unwrap_or(p).to_string_lossy().into_owned())
 }
 
-/// Lists the images next to `path` (or inside it, if it is a folder), naturally sorted.
+/// How the folder is ordered: "windows" (as File Explorer shows it), "name", "modified",
+/// "taken" (date taken, else modified), "size" or "type".
+#[derive(serde::Deserialize, Default, Clone)]
+struct Sort {
+    #[serde(default)]
+    by: String,
+    #[serde(default)]
+    desc: bool,
+}
+
+/// Lists the images next to `path` (or inside it, if it is a folder), sorted.
 #[tauri::command]
-async fn list_folder(app: AppHandle, path: String) -> Result<Folder, String> {
+async fn list_folder(app: AppHandle, path: String, sort: Option<Sort>) -> Result<Folder, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut f = read_folder(&path)?;
+        let mut f = read_folder(&path, &sort.unwrap_or_default())?;
         f.base = folderhost::base_for(&app, &f.folder);
         Ok(f)
     })
@@ -92,7 +116,7 @@ async fn list_folder(app: AppHandle, path: String) -> Result<Folder, String> {
     .map_err(|e| e.to_string())?
 }
 
-fn read_folder(path: &str) -> Result<Folder, String> {
+fn read_folder(path: &str, sort: &Sort) -> Result<Folder, String> {
     let p = std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path));
     let (dir, target) = if p.is_dir() { (p.clone(), None) } else { (p.parent().map(Path::to_path_buf).ok_or("No folder")?, Some(p.clone())) };
     let mut files: Vec<Entry> = fs::read_dir(&dir)
@@ -115,7 +139,7 @@ fn read_folder(path: &str) -> Result<Folder, String> {
             })
         })
         .collect();
-    files.sort_by(|a, b| natord::compare_ignore_case(&a.name, &b.name));
+    sort_files(&mut files, &dir, sort);
     let index = target
         .and_then(|t| {
             // By name: every entry is in `dir`, and the full path may be spelt differently (/ or \).
@@ -124,6 +148,68 @@ fn read_folder(path: &str) -> Result<Folder, String> {
         })
         .unwrap_or(0);
     Ok(Folder { folder: dir.to_string_lossy().into_owned(), files, index, base: None })
+}
+
+fn sort_files(files: &mut [Entry], dir: &Path, sort: &Sort) {
+    let by_name = |a: &Entry, b: &Entry| natord::compare_ignore_case(&a.name, &b.name);
+    match sort.by.as_str() {
+        "windows" => {
+            files.sort_by(|a, b| shellorder::explorer_cmp(&a.name, &b.name));
+            if let Some(order) = shellorder::explorer_order(&dir.to_string_lossy()) {
+                let pos: std::collections::HashMap<String, usize> = order.into_iter().enumerate().map(|(i, n)| (n.to_lowercase(), i)).collect();
+                // Files Explorer hasn't listed yet (just added) go last, by name.
+                files.sort_by_key(|f| pos.get(&f.name.to_lowercase()).copied().unwrap_or(usize::MAX));
+            }
+            return; // already in the order Explorer shows, whichever way that is
+        }
+        "modified" => files.sort_by(|a, b| a.modified.cmp(&b.modified).then_with(|| by_name(a, b))),
+        "size" => files.sort_by(|a, b| a.size.cmp(&b.size).then_with(|| by_name(a, b))),
+        "type" => files.sort_by(|a, b| ext_of(Path::new(&a.name)).cmp(&ext_of(Path::new(&b.name))).then_with(|| by_name(a, b))),
+        "taken" => {
+            use rayon::prelude::*;
+            let keys: Vec<String> = files.par_iter().map(|f| date_taken(Path::new(&f.path)).unwrap_or_else(|| exif_date(f.modified))).collect();
+            let mut order: Vec<usize> = (0..files.len()).collect();
+            order.sort_by(|&a, &b| keys[a].cmp(&keys[b]).then_with(|| by_name(&files[a], &files[b])));
+            let sorted: Vec<Entry> = order.iter().map(|&i| Entry { ..files[i].clone() }).collect();
+            files.clone_from_slice(&sorted);
+        }
+        _ => files.sort_by(by_name),
+    }
+    if sort.desc {
+        files.reverse();
+    }
+}
+
+/// "Date taken" as EXIF writes it ("2024:07:01 18:30:05"), which sorts as text.
+fn date_taken(p: &Path) -> Option<String> {
+    use std::io::Read;
+    // The EXIF block is near the start; reading a little avoids loading whole RAW files.
+    let mut head = Vec::with_capacity(512 * 1024);
+    fs::File::open(p).ok()?.take(512 * 1024).read_to_end(&mut head).ok()?;
+    let ex = exif::Reader::new().read_from_container(&mut Cursor::new(&head)).ok()?;
+    let f = ex.get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY).or_else(|| ex.get_field(exif::Tag::DateTime, exif::In::PRIMARY))?;
+    match &f.value {
+        exif::Value::Ascii(v) => v.first().map(|s| String::from_utf8_lossy(s).trim().to_string()).filter(|s| s.len() >= 10),
+        _ => None,
+    }
+}
+
+/// A modified time (ms since 1970, UTC) in the same form as an EXIF date.
+fn exif_date(ms: u64) -> String {
+    let secs = ms / 1000;
+    let days = (secs / 86400) as i64;
+    let (h, m, s) = ((secs % 86400) / 3600, (secs % 3600) / 60, secs % 60);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if mo <= 2 { 1 } else { 0 };
+    format!("{y:04}:{mo:02}:{d:02} {h:02}:{m:02}:{s:02}")
 }
 
 #[derive(Serialize)]
@@ -143,6 +229,9 @@ fn file_info(path: String) -> Result<Info, String> {
     let mut exif_rows = Vec::new();
     if let Ok(file) = fs::File::open(&path) {
         if let Ok(ex) = exif::Reader::new().read_from_container(&mut BufReader::new(file)) {
+            if let Some(v) = gps_text(&ex) {
+                exif_rows.push(("Location".into(), v));
+            }
             use exif::{In, Tag};
             let get = |t: Tag| ex.get_field(t, In::PRIMARY).map(|f| f.display_value().with_unit(&ex).to_string().trim_matches('"').trim().to_string());
             let make = get(Tag::Make).unwrap_or_default();
@@ -170,6 +259,23 @@ fn file_info(path: String) -> Result<Info, String> {
         }
     }
     Ok(Info { size: meta.len(), modified: mtime_ms(&meta), created, exif: exif_rows })
+}
+
+/// "51.50722, -0.12750" from the GPS fields, if the photo has them.
+fn gps_text(ex: &exif::Exif) -> Option<String> {
+    use exif::{In, Tag, Value};
+    let coord = |t: Tag, r: Tag| -> Option<f64> {
+        let Value::Rational(v) = &ex.get_field(t, In::PRIMARY)?.value else { return None };
+        if v.len() < 3 {
+            return None;
+        }
+        let deg = v[0].to_f64() + v[1].to_f64() / 60.0 + v[2].to_f64() / 3600.0;
+        let neg = matches!(&ex.get_field(r, In::PRIMARY)?.value, Value::Ascii(s) if s.first().map_or(false, |s| s.starts_with(b"S") || s.starts_with(b"W")));
+        deg.is_finite().then_some(if neg { -deg } else { deg })
+    };
+    let lat = coord(Tag::GPSLatitude, Tag::GPSLatitudeRef)?;
+    let lon = coord(Tag::GPSLongitude, Tag::GPSLongitudeRef)?;
+    Some(format!("{lat:.5}, {lon:.5}"))
 }
 
 fn cache_dir(app: &AppHandle, sub: &str) -> Result<PathBuf, String> {
@@ -238,8 +344,10 @@ async fn thumbnail(app: AppHandle, path: String) -> Result<String, String> {
         if out.exists() {
             return Ok(out.to_string_lossy().into_owned());
         }
-        let bytes = read_image(Path::new(&path))?;
-        let is_jpeg = matches!(ext.as_str(), "jpg" | "jpeg" | "jfif" | "jpe");
+        // HEIC and RAW: from the converted copy (made once, and wanted anyway to view them).
+        let source = if is_heif(&ext) || is_raw(&ext) { viewable_path(&app, Path::new(&path))? } else { PathBuf::from(&path) };
+        let bytes = read_image(&source)?;
+        let is_jpeg = matches!(ext_of(&source).as_str(), "jpg" | "jpeg" | "jfif" | "jpe");
         let img = match if is_jpeg { embedded_thumbnail(&bytes) } else { None } {
             Some(t) => t,
             None => decode_oriented(&bytes)?,
@@ -267,26 +375,99 @@ fn flatten(img: &DynamicImage) -> image::RgbImage {
     })
 }
 
-/// For formats the webview can't draw (TIFF): a PNG copy in the cache, made once.
+/// For formats the webview can't draw, a copy it can, made once and cached: TIFF as PNG, HEIC as
+/// JPEG (through Windows' own codecs), RAW as the JPEG preview the camera embedded. Other
+/// formats return their own path.
 #[tauri::command]
 async fn viewable(app: AppHandle, path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let ext = ext_of(Path::new(&path));
-        if !matches!(ext.as_str(), "tif" | "tiff") {
-            return Ok(path);
-        }
-        let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
-        let out = cache_dir(&app, "converted")?.join(format!("{}.png", cache_key(&path, &meta, "v1")));
-        if !out.exists() {
-            let img = decode_oriented(&read_image(Path::new(&path))?)?;
-            let mut png = Cursor::new(Vec::new());
-            img.write_to(&mut png, ImageFormat::Png).map_err(|e| e.to_string())?;
-            write_cache(&out, png.get_ref())?;
-        }
-        Ok(out.to_string_lossy().into_owned())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || viewable_path(&app, Path::new(&path)).map(|p| p.to_string_lossy().into_owned()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn viewable_path(app: &AppHandle, path: &Path) -> Result<PathBuf, String> {
+    let ext = ext_of(path);
+    let kind = match ext.as_str() {
+        "tif" | "tiff" => "png",
+        e if is_heif(e) || is_raw(e) => "jpg",
+        _ => return Ok(path.to_path_buf()),
+    };
+    let meta = fs::metadata(path).map_err(|e| friendly(e, path))?;
+    let out = cache_dir(app, "converted")?.join(format!("{}.{kind}", cache_key(&path.to_string_lossy(), &meta, "v2")));
+    if out.exists() {
+        return Ok(out);
+    }
+    let bytes: Vec<u8> = if kind == "png" {
+        let img = decode_oriented(&read_image(path)?)?;
+        let mut png = Cursor::new(Vec::new());
+        img.write_to(&mut png, ImageFormat::Png).map_err(|e| e.to_string())?;
+        png.into_inner()
+    } else if is_raw(&ext) {
+        raw_preview(path)?
+    } else {
+        jpeg_of(&wic::decode(path).map_err(|e| codec_error(&ext, e))?)?
+    };
+    write_cache(&out, &bytes)?;
+    Ok(out)
+}
+
+fn jpeg_of(img: &DynamicImage) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92).encode_image(&img.to_rgb8()).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// The largest JPEG preview in a RAW file, turned the way the camera says. Falls back to Windows'
+/// Raw Image Extension when the file has no usable preview.
+fn raw_preview(path: &Path) -> Result<Vec<u8>, String> {
+    let bytes = read_image(path)?;
+    let found = rawpreview::largest_jpeg(&bytes).filter(|(w, h, _)| (*w).max(*h) >= 1000);
+    let Some((_, _, range)) = found else {
+        return jpeg_of(&wic::decode(path).map_err(|e| codec_error(&ext_of(path), e))?);
+    };
+    let jpeg = &bytes[range];
+    // The preview's own EXIF (if any) may not say how the camera was held; the RAW does.
+    match rawpreview::orientation(&bytes) {
+        Some(o) => Ok(orient::with_orientation(jpeg, o).map_or_else(
+            || {
+                let mut img = image::load_from_memory_with_format(jpeg, ImageFormat::Jpeg).map_err(|e| e.to_string())?;
+                if let Some(o) = image::metadata::Orientation::from_exif(o as u8) {
+                    img.apply_orientation(o);
+                }
+                jpeg_of(&img)
+            },
+            Ok,
+        )?),
+        None => Ok(jpeg.to_vec()),
+    }
+}
+
+/// Explains a codec Windows doesn't have.
+fn codec_error(ext: &str, e: String) -> String {
+    if e != "missing" {
+        return format!("Can't open this file. {e}");
+    }
+    if is_heif(ext) {
+        "To show HEIC photos, Windows needs the HEIF Image Extensions and HEVC Video Extensions from the Microsoft Store.".into()
+    } else {
+        "This RAW file has no preview Gazou can show. Windows' Raw Image Extension (Microsoft Store) can open it.".into()
+    }
+}
+
+/// Opens the Microsoft Store page for a codec Windows is missing.
+#[tauri::command]
+fn open_store(codec: String) -> Result<(), String> {
+    let id = match codec.as_str() {
+        "heif" => "9PMMSR1CGPWG",
+        "hevc" => "9N4WGH0Z6VHQ",
+        "raw" => "9NCTDW2W1BH8",
+        _ => return Err("Unknown codec".into()),
+    };
+    std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", &format!("ms-windows-store://pdp/?ProductId={id}")])
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// Writes a cache file whole or not at all (a half-written one would be served as if it were
@@ -453,8 +634,12 @@ fn percent_decode(s: &str) -> String {
 /// Saves encoded bytes from the editor (the canvas does the encoding, so what you see is what is saved).
 /// Formats the canvas can't encode (BMP, TIFF, ICO) arrive as PNG and are converted here.
 #[tauri::command]
-async fn save_image(request: Request<'_>) -> Result<Saved, String> {
+async fn save_image(app: AppHandle, request: Request<'_>) -> Result<Saved, String> {
     let path = header_path(&request)?;
+    let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(percent_decode);
+    // The file the edit started from, whose photo information (EXIF) the saved JPEG keeps.
+    let source = header("source").map(PathBuf::from);
+    let keep = metadata::Keep::parse(&header("meta").unwrap_or_default());
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("Expected image bytes".into()) };
     let data = data.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -470,6 +655,13 @@ async fn save_image(request: Request<'_>) -> Result<Saved, String> {
                 img.write_to(&mut out, format_for(&ext).unwrap()).map_err(|e| e.to_string())?;
                 out.into_inner()
             }
+            "jpg" | "jpeg" | "jfif" | "jpe" => match source.as_deref().map(|s| source_exif(&app, s)) {
+                Some(exif) => {
+                    let (w, h) = jpeg_size(&data).unwrap_or((0, 0));
+                    metadata::carry(exif.as_deref(), data, keep, w, h)
+                }
+                None => data,
+            },
             _ => data,
         };
         write_atomic(&path, &bytes)?;
@@ -477,6 +669,38 @@ async fn save_image(request: Request<'_>) -> Result<Saved, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The EXIF block of the image at `p` (JPEG, HEIC, PNG, WebP or a RAW), if it has one.
+fn source_exif(app: &AppHandle, p: &Path) -> Option<Vec<u8>> {
+    let _ = app;
+    let ext = ext_of(p);
+    if matches!(ext.as_str(), "jpg" | "jpeg" | "jfif" | "jpe") {
+        let bytes = read_image(p).ok()?;
+        return metadata::jpeg_exif(&bytes).map(<[u8]>::to_vec);
+    }
+    use std::io::Read;
+    let mut head = Vec::new();
+    fs::File::open(p).ok()?.take(4 << 20).read_to_end(&mut head).ok()?;
+    let ex = exif::Reader::new().read_from_container(&mut Cursor::new(&head)).ok()?;
+    // A TIFF-based RAW's "EXIF" is the whole file: rebuild nothing from it, keep only small blocks.
+    (ex.buf().len() < 60_000).then(|| ex.buf().to_vec())
+}
+
+/// Width and height from a JPEG's frame header.
+fn jpeg_size(b: &[u8]) -> Option<(u32, u32)> {
+    let mut pos = 2;
+    while pos + 9 < b.len() && b[pos] == 0xFF {
+        let m = b[pos + 1];
+        let len = u16::from_be_bytes([b[pos + 2], b[pos + 3]]) as usize;
+        if (0xC0..=0xCF).contains(&m) && !matches!(m, 0xC4 | 0xC8 | 0xCC) {
+            let h = u16::from_be_bytes([b[pos + 5], b[pos + 6]]) as u32;
+            let w = u16::from_be_bytes([b[pos + 7], b[pos + 8]]) as u32;
+            return Some((w, h));
+        }
+        pos += 2 + len;
+    }
+    None
 }
 
 #[tauri::command]
@@ -515,15 +739,98 @@ fn delete_permanently(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn copy_image(path: String) -> Result<(), String> {
+async fn copy_image(app: AppHandle, path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let img = decode_oriented(&read_image(Path::new(&path))?)?.to_rgba8();
-        let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
-        cb.set_image(arboard::ImageData { width: img.width() as usize, height: img.height() as usize, bytes: img.into_raw().into() })
-            .map_err(|e| e.to_string())
+        let source = viewable_path(&app, Path::new(&path))?;
+        clipboard_image(decode_oriented(&read_image(&source)?)?)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+fn clipboard_image(img: DynamicImage) -> Result<(), String> {
+    let img = img.to_rgba8();
+    let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    cb.set_image(arboard::ImageData { width: img.width() as usize, height: img.height() as usize, bytes: img.into_raw().into() })
+        .map_err(|e| e.to_string())
+}
+
+/// Copies an image the editor rendered (PNG bytes): what you see, edits and markup included.
+#[tauri::command]
+async fn copy_png(request: Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("Expected image bytes".into()) };
+    let data = data.clone();
+    tauri::async_runtime::spawn_blocking(move || clipboard_image(image::load_from_memory_with_format(&data, ImageFormat::Png).map_err(|e| e.to_string())?))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// What Ctrl+V opens: an image file copied in File Explorer, or a copied picture (a screenshot,
+/// an image from a web page), saved as a PNG in Gazou's "Pasted" folder. None if neither.
+#[tauri::command]
+async fn paste_clipboard(app: AppHandle) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+        if let Ok(files) = cb.get().file_list() {
+            if let Some(f) = files.into_iter().find(|f| is_image(f) && f.is_file()) {
+                return Ok(Some(f.to_string_lossy().into_owned()));
+            }
+        }
+        let Ok(img) = cb.get_image() else { return Ok(None) };
+        let rgba = image::RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned()).ok_or("Couldn't read the copied image.")?;
+        let dir = pasted_dir(&app)?;
+        clean_pasted(&dir);
+        let out = dir.join(format!("Pasted {}.png", local_stamp()));
+        let mut png = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(rgba).write_to(&mut png, ImageFormat::Png).map_err(|e| e.to_string())?;
+        write_atomic(&out, png.get_ref())?;
+        Ok(Some(out.to_string_lossy().into_owned()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn pasted_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    cache_dir(app, "pasted")
+}
+
+/// Pasted images are working copies: those over a week old are removed.
+fn clean_pasted(dir: &Path) {
+    let week = std::time::Duration::from_secs(7 * 24 * 3600);
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let old = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).map_or(false, |a| a > week);
+        if old && is_image(&e.path()) {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
+fn local_stamp() -> String {
+    #[cfg(windows)]
+    {
+        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        format!("{:04}-{:02}-{:02} {:02}.{:02}.{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+    }
+    #[cfg(not(windows))]
+    {
+        exif_date(std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)).replace(':', ".")
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppPaths {
+    /// Where pasted images are kept: Save on one of them asks where to save it instead.
+    pasted: String,
+    pictures: Option<String>,
+}
+
+#[tauri::command]
+fn app_paths(app: AppHandle) -> Result<AppPaths, String> {
+    Ok(AppPaths {
+        pasted: pasted_dir(&app)?.to_string_lossy().into_owned(),
+        pictures: app.path().picture_dir().ok().map(|p| p.to_string_lossy().into_owned()),
+    })
 }
 
 #[tauri::command]
@@ -563,7 +870,9 @@ fn open_with(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn set_wallpaper(path: String) -> Result<(), String> {
+fn set_wallpaper(app: AppHandle, path: String) -> Result<(), String> {
+    // Windows draws JPEG, PNG, BMP and the like itself; others go through the converted copy.
+    let path = viewable_path(&app, Path::new(&path))?.to_string_lossy().into_owned();
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
@@ -586,6 +895,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(folderhost::Mapped::default())
+        .manage(ratings::Ratings::default())
         // The webview can read every local drive (folderhost.rs), so it may only ever show Gazou.
         .plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("navigation-guard").on_navigation(|_, url| folderhost::allowed_navigation(url)).build())
         .setup(|app| {
@@ -624,7 +934,14 @@ pub fn run() {
             copy_text,
             show_in_folder,
             open_with,
-            set_wallpaper
+            set_wallpaper,
+            open_store,
+            copy_png,
+            paste_clipboard,
+            app_paths,
+            ratings::ratings,
+            ratings::set_rating,
+            dragout::drag_out
         ])
         .build(tauri::generate_context!())
         .expect("error while running Gazou")

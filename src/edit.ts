@@ -1,16 +1,18 @@
-// Pending edits: geometry (rotate, flip, crop) and adjustments, and how they are rendered and saved.
-// The on-screen preview and the saved file use the same maths, so what you see is what is saved.
+// Pending edits: geometry (rotate, flip, crop), adjustments and markup, and how they are rendered
+// and saved. The on-screen preview and the saved file use the same maths, so what you see is what
+// is saved.
+import { drawMarks, geometryMatrix, Mark } from './marks';
 
 export type Adjust = { b: number; c: number; s: number; w: number };
 export type Rect = { x: number; y: number; w: number; h: number }; // normalised 0..1
-export type Edits = { turns: number; flipH: boolean; flipV: boolean; crop: Rect | null; adj: Adjust };
+export type Edits = { turns: number; flipH: boolean; flipV: boolean; crop: Rect | null; adj: Adjust; marks: Mark[] };
 
 export const NO_ADJUST: Adjust = { b: 0, c: 0, s: 0, w: 0 };
-export const NO_EDITS: Edits = { turns: 0, flipH: false, flipV: false, crop: null, adj: NO_ADJUST };
+export const NO_EDITS: Edits = { turns: 0, flipH: false, flipV: false, crop: null, adj: NO_ADJUST, marks: [] };
 
 export const hasAdjust = (a: Adjust) => a.b !== 0 || a.c !== 0 || a.s !== 0 || a.w !== 0;
 export const hasGeometry = (e: Edits, withCrop = true) => e.turns % 4 !== 0 || e.flipH || e.flipV || (withCrop && !!e.crop);
-export const isDirty = (e: Edits) => hasGeometry(e) || hasAdjust(e.adj);
+export const isDirty = (e: Edits) => hasGeometry(e) || hasAdjust(e.adj) || e.marks.length > 0;
 
 /** Per-channel linear transfer after saturation: out = slope * in + intercept. */
 export function adjustParams(a: Adjust) {
@@ -76,8 +78,17 @@ const MIME: Record<string, [string, number | undefined]> = {
 };
 export const saveableExt = (e: string) => e in MIME;
 
-/** Renders the final image (geometry + adjustments) and encodes it for `targetExt`. */
-export async function encode(src: HTMLImageElement, e: Edits, targetExt: string): Promise<Uint8Array> {
+/** Export settings: a smaller size (width × height) and a JPEG/WebP quality (0..1). */
+export type EncodeOptions = { width?: number; height?: number; quality?: number };
+
+/** The edited image's size before any export resizing. */
+export function editedSize(src: HTMLImageElement, e: Edits) {
+  const g = geometryMatrix(src.naturalWidth, src.naturalHeight, e, true);
+  return { w: g.w, h: g.h };
+}
+
+/** Renders the final image (geometry, adjustments, markup) at full size. */
+export function render(src: HTMLImageElement, e: Edits): HTMLCanvasElement {
   const canvas = renderGeometry(src, src.naturalWidth, src.naturalHeight, e, true);
   if (hasAdjust(e.adj)) {
     const g = canvas.getContext('2d')!;
@@ -85,7 +96,36 @@ export async function encode(src: HTMLImageElement, e: Edits, targetExt: string)
     applyAdjust(img.data, e.adj);
     g.putImageData(img, 0, 0);
   }
-  const [mime, q] = MIME[targetExt] ?? MIME.png;
+  if (e.marks.length) drawMarks(canvas, e.marks, geometryMatrix(src.naturalWidth, src.naturalHeight, e, true).m);
+  return canvas;
+}
+
+/** Scales down in halving steps, which looks much better than one big step. */
+function resize(c: HTMLCanvasElement, w: number, h: number): HTMLCanvasElement {
+  let cur = c;
+  while (cur.width / 2 >= w && cur.height / 2 >= h) {
+    const half = document.createElement('canvas');
+    half.width = Math.round(cur.width / 2); half.height = Math.round(cur.height / 2);
+    const g = half.getContext('2d')!;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(cur, 0, 0, half.width, half.height);
+    cur = half;
+  }
+  if (cur.width === w && cur.height === h) return cur;
+  const out = document.createElement('canvas');
+  out.width = w; out.height = h;
+  const g = out.getContext('2d')!;
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(cur, 0, 0, w, h);
+  return out;
+}
+
+/** Renders the final image and encodes it for `targetExt`. */
+export async function encode(src: HTMLImageElement, e: Edits, targetExt: string, opts: EncodeOptions = {}): Promise<Uint8Array> {
+  let canvas = render(src, e);
+  if (opts.width && opts.height && (opts.width < canvas.width || opts.height < canvas.height)) canvas = resize(canvas, opts.width, opts.height);
+  const [mime, q0] = MIME[targetExt] ?? MIME.png;
+  const q = q0 == null ? undefined : opts.quality ?? q0;
   if (mime === 'image/jpeg') {
     // JPEG has no transparency: put transparent areas on white rather than black.
     const flat = document.createElement('canvas');

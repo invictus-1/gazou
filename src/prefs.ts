@@ -1,3 +1,5 @@
+import type { Keep, SortBy } from './api';
+
 /** User preferences, kept in localStorage. Theme and filmstrip live in App's own state. */
 export type Prefs = {
   /** Fit also enlarges images smaller than the window (off: small images stay at 100%). */
@@ -8,9 +10,26 @@ export type Prefs = {
   /** Rotations are written to the file right away (losslessly for JPEG). Off: rotate, then Save. */
   autoSaveRotation: boolean;
   confirmDelete: boolean;
+  /** Folder order; "windows" follows the File Explorer window showing the folder. public/early.js reads these two. */
+  sortBy: SortBy;
+  sortDesc: boolean;
+  /** After Pick or Reject, move on to the next image. */
+  advanceOnFlag: boolean;
+  /** Last used export settings. */
+  exportFormat: 'jpg' | 'png' | 'webp';
+  exportQuality: number;
+  exportKeep: Keep;
+  /** Markup: colour and size step (0 small, 1 medium, 2 large). */
+  markColor: string;
+  markSize: 0 | 1 | 2;
 };
 
-export const DEFAULT_PREFS: Prefs = { enlargeSmall: true, wheel: 'zoom', slideshowSeconds: 4, autoSaveRotation: true, confirmDelete: false };
+export const DEFAULT_PREFS: Prefs = {
+  enlargeSmall: true, wheel: 'zoom', slideshowSeconds: 4, autoSaveRotation: true, confirmDelete: false,
+  sortBy: 'windows', sortDesc: false, advanceOnFlag: true,
+  exportFormat: 'jpg', exportQuality: 85, exportKeep: 'nolocation',
+  markColor: '#ff3b30', markSize: 1,
+};
 
 const KEY = 'gazou.prefs';
 export function loadPrefs(): Prefs {
