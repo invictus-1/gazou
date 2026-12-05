@@ -43,6 +43,6 @@ AppsAndFeaturesEntries:
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/invictus-1/gazou/releases/download/v0.5.0/Gazou-Setup-0.5.0.exe
-    InstallerSha256: SHA256_OF_THE_RELEASED_SETUP
+    InstallerSha256: D58B48F755982A0E3EC08D85D0F822F3AA5024C816FBE9F8651899EE7D610816
 ManifestType: installer
 ManifestVersion: 1.10.0
