@@ -336,9 +336,8 @@ fn launch() -> Result<(), String> {
 /// Opens Gazou's page in Settings → Default apps, where it can be made the default viewer.
 #[tauri::command]
 fn open_default_apps() -> Result<(), String> {
-    Command::new("cmd")
-        .args(["/c", "start", "", "ms-settings:defaultapps?registeredAppUser=Gazou"])
-        .creation_flags(CREATE_NO_WINDOW)
+    Command::new("explorer.exe")
+        .arg("ms-settings:defaultapps?registeredAppUser=Gazou")
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())

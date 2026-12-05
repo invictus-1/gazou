@@ -40,6 +40,14 @@ export const api = {
   downloadUpdate: (url: string, name: string) => invoke<string>('download_update', { url, name }),
   installUpdate: (path: string) => invoke<void>('install_update', { path }),
   openRepoPage: (url: string) => invoke<void>('open_repo_page', { url }),
+  defaultStatus: () => invoke<DefaultStatus>('default_status'),
+  openDefaultApps: () => invoke<void>('open_default_apps'),
+};
+
+export type DefaultStatus = {
+  /** Gazou Setup registered Gazou with Windows (so it can be picked in Default apps). */
+  registered: boolean;
+  types: Array<{ label: string; exts: string[]; gazou: boolean }>;
 };
 
 export type UpdateInfo = {

@@ -11,6 +11,8 @@ import { Stage, Shown, MIN_ZOOM, MAX_ZOOM } from './Stage';
 import { Filmstrip } from './Filmstrip';
 import { CropOverlay, centredRect } from './Crop';
 import { UpdatesDialog, useAutoUpdateCheck } from './Updates';
+import { SettingsDialog, Theme } from './Settings';
+import { loadPrefs, Prefs, savePrefs } from './prefs';
 import {
   Button, ContextMenu, Dialog, EmptyState, FileTitle, Icon, IconButton, Kbd, MenuItem, MetaList, Panel, PanelSection,
   SegmentedControl, Slider, Toast, Toolbar, ToolbarDivider, ZoomControl,
@@ -21,7 +23,9 @@ type DialogState =
   | { kind: 'unsaved'; name: string; then: () => void }
   | { kind: 'delete'; path: string }
   | { kind: 'shortcuts' }
-  | { kind: 'updates' };
+  | { kind: 'updates' }
+  | { kind: 'settings' }
+  | { kind: 'trash' };
 type Ratio = 'free' | 'original' | '1:1' | '4:3' | '16:9';
 
 const OPEN_EXTENSIONS = ['jpg', 'jpeg', 'jfif', 'png', 'gif', 'webp', 'avif', 'bmp', 'ico', 'svg', 'tif', 'tiff', 'heic'];
@@ -33,7 +37,7 @@ const SHORTCUTS: Array<[string, string]> = [
   ['Edit panel / Info panel', 'E / I'], ['Crop', 'C'], ['Save / Save as', 'Ctrl+S / Ctrl+Shift+S'], ['Undo / Redo', 'Ctrl+Z / Ctrl+Y'],
   ['Copy image / copy file path', 'Ctrl+C / Ctrl+Shift+C'], ['Delete (to Recycle Bin)', 'Delete'], ['Delete permanently', 'Shift+Delete'],
   ['Fullscreen', 'F / F11'], ['Slideshow (Space pauses)', 'F5'], ['Show or hide filmstrip', 'T'], ['Open', 'Ctrl+O'],
-  ['Keyboard shortcuts', '?'], ['Close panel, exit fullscreen', 'Esc'],
+  ['Settings', 'Ctrl+,'], ['Keyboard shortcuts', '?'], ['Close panel, exit fullscreen', 'Esc'],
 ];
 
 const ls = {
@@ -78,7 +82,11 @@ export default function App() {
   const [panel, setPanel] = useState<'edit' | 'info' | null>(null);
   const [info, setInfo] = useState<Info | null>(null);
   const [film, setFilm] = useState<boolean>(() => ls.get('filmstrip', true));
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => ls.get('theme', 'dark'));
+  const [theme, setTheme] = useState<Theme>(() => ls.get('theme', 'dark'));
+  const [systemLight, setSystemLight] = useState(() => matchMedia('(prefers-color-scheme: light)').matches);
+  const shownTheme = theme === 'system' ? (systemLight ? 'light' : 'dark') : theme;
+  const [prefs, setPrefsState] = useState<Prefs>(loadPrefs);
+  const setPrefs = (p: Prefs) => { setPrefsState(p); savePrefs(p); };
   const [fullscreen, setFullscreen] = useState(false);
   const [idle, setIdle] = useState(false);
   const [slideshow, setSlideshow] = useState<{ paused: boolean } | null>(null);
@@ -143,7 +151,13 @@ export default function App() {
     return () => { un.then((f) => f()); };
   }, [openPath]);
 
-  useEffect(() => { document.documentElement.dataset.theme = theme; ls.set('theme', theme); }, [theme]);
+  useEffect(() => { document.documentElement.dataset.theme = shownTheme; ls.set('theme', theme); }, [theme, shownTheme]);
+  useEffect(() => {
+    const mq = matchMedia('(prefers-color-scheme: light)');
+    const on = () => setSystemLight(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
   useEffect(() => { ls.set('filmstrip', film); }, [film]);
   useEffect(() => {
     getCurrentWindow().setTitle(current ? `${current.name}${dirty ? ' •' : ''} — Gazou` : 'Gazou');
@@ -272,7 +286,7 @@ export default function App() {
 
   const rotate = useCallback((d: 1 | -1) => {
     if (!current || !showingRef.current) return;
-    if (dirty || cropMode || !canRotateOnDisk(current.path)) {
+    if (dirty || cropMode || !canRotateOnDisk(current.path) || !prefs.autoSaveRotation) {
       if (canEdit(current.path)) {
         applyEdit((e) => ({ ...e, turns: e.turns + d, crop: rotateRect(e.crop, d === 1 ? 1 : 3) }));
         if (cropMode) setCropRect((r) => rotateRect(r, d === 1 ? 1 : 3)!);
@@ -291,7 +305,7 @@ export default function App() {
       rotateTimer.current = undefined;
       setVisualTurns((v) => { if (v && v.path === p && v.awaiting == null) commitRotation(p, v.turns); return v; });
     }, 450);
-  }, [current, dirty, cropMode, applyEdit, commitRotation, say]);
+  }, [current, dirty, cropMode, applyEdit, commitRotation, say, prefs.autoSaveRotation]);
 
   const flip = useCallback((axis: 'h' | 'v') => {
     if (!current || !showingRef.current) return;
@@ -404,6 +418,8 @@ export default function App() {
     } catch (e) { say(`Can't delete ${name}. ${errText(e)}`, 'danger'); }
   }, [current, removeFromList, openPath, say]);
 
+  const askDelete = () => { if (!current) return; if (prefs.confirmDelete) setDialog({ kind: 'trash' }); else del(); };
+
   const delPermanently = useCallback(async (p: string) => {
     try { await api.deletePermanently(p); removeFromList(p); say(`Deleted ${baseName(p)}`, 'neutral', 'trash'); }
     catch (e) { say(errText(e), 'danger'); }
@@ -438,9 +454,9 @@ export default function App() {
   };
   useEffect(() => {
     if (!slideshow || slideshow.paused || files.length < 2) return;
-    const t = window.setInterval(() => setIndex((i) => (i + 1) % files.length), 4000);
+    const t = window.setInterval(() => setIndex((i) => (i + 1) % files.length), prefs.slideshowSeconds * 1000);
     return () => clearInterval(t);
-  }, [slideshow, files.length]);
+  }, [slideshow, files.length, prefs.slideshowSeconds]);
   const startSlideshow = () => { if (!files.length) return; guard(() => { resetEdits(); setSlideshow({ paused: false }); toggleFullscreen(true); }); };
   const stopSlideshow = () => { setSlideshow(null); toggleFullscreen(false); };
 
@@ -470,7 +486,8 @@ export default function App() {
     '-',
     { icon: 'play', label: 'Slideshow', shortcut: 'F5', run: startSlideshow, disabled: files.length < 2 },
     { icon: 'film', label: film ? 'Hide filmstrip' : 'Show filmstrip', shortcut: 'T', run: () => setFilm((f) => !f) },
-    { icon: 'brightness', label: theme === 'dark' ? 'Light theme' : 'Dark theme', run: () => setTheme((t) => (t === 'dark' ? 'light' : 'dark')) },
+    { icon: 'brightness', label: shownTheme === 'dark' ? 'Light theme' : 'Dark theme', run: () => setTheme(shownTheme === 'dark' ? 'light' : 'dark') },
+    { icon: 'settings', label: 'Settings', shortcut: 'Ctrl+,', run: () => setDialog({ kind: 'settings' }) },
     { icon: 'keyboard', label: 'Keyboard shortcuts', shortcut: '?', run: () => setDialog({ kind: 'shortcuts' }) },
     { icon: 'download', label: 'Check for updates…', run: () => setDialog({ kind: 'updates' }) },
   ];
@@ -486,7 +503,7 @@ export default function App() {
     { icon: 'wallpaper', label: 'Set as desktop background', run: setWallpaper, disabled: !showing },
     '-',
     { icon: 'info', label: 'Info', shortcut: 'I', run: () => setPanel('info') },
-    { icon: 'trash', label: 'Delete', shortcut: 'Delete', danger: true, run: del },
+    { icon: 'trash', label: 'Delete', shortcut: 'Delete', danger: true, run: askDelete },
   ];
 
   /* ---------- keyboard: one handler, capture phase, so ← → always work ---------- */
@@ -503,6 +520,7 @@ export default function App() {
     } else if (cropMode && (k === 'Enter' || k === 'Escape')) {
       if (k === 'Enter') applyCrop(); else { setCropMode(false); setZoom(null); }
     } else if (ctrl && k.toLowerCase() === 'o') guard(pickFile);
+    else if (ctrl && k === ',') setDialog({ kind: 'settings' });
     else if (!current) used = false;
     else if (ctrl && shift && k.toLowerCase() === 's') saveAs();
     else if (ctrl && k.toLowerCase() === 's') save();
@@ -534,7 +552,7 @@ export default function App() {
     else if (k.toLowerCase() === 'f' || k === 'F11') toggleFullscreen();
     else if (k === 'F5') { if (slideshow) stopSlideshow(); else startSlideshow(); }
     else if (k === ' ' && slideshow) setSlideshow({ paused: !slideshow.paused });
-    else if (k === 'Delete') { if (shift) setDialog({ kind: 'delete', path: current.path }); else del(); }
+    else if (k === 'Delete') { if (shift) setDialog({ kind: 'delete', path: current.path }); else askDelete(); }
     else if (k === '?') setDialog({ kind: 'shortcuts' });
     else if (k === 'Escape') {
       if (slideshow) stopSlideshow();
@@ -583,7 +601,7 @@ export default function App() {
         <ZoomControl zoom={scale} mode={zoomMode} onZoomIn={() => zoomBy(ZOOM_STEP)} onZoomOut={() => zoomBy(1 / ZOOM_STEP)} onFit={() => setZoom(null)} onActual={() => setZoom(1)} />
         <ToolbarDivider />
         <IconButton icon="info" label="Info" shortcut="I" active={panel === 'info'} onClick={() => setPanel((p) => (p === 'info' ? null : 'info'))} />
-        <IconButton icon="trash" label="Delete" shortcut="Delete" onClick={del} />
+        <IconButton icon="trash" label="Delete" shortcut="Delete" onClick={askDelete} />
         <IconButton icon="fullscreen" label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'} shortcut="F11" onClick={() => toggleFullscreen()} />
         <IconButton icon="more" label="More" onClick={(e) => {
           const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -665,12 +683,14 @@ export default function App() {
             <div className="app-empty-wrap">
               <EmptyState onOpen={pickFile} over={dragOver} recent={recent} onOpenRecent={openPath} />
               <div className="app-empty-foot">
+                <Button variant="ghost" icon="settings" onClick={() => setDialog({ kind: 'settings' })}>Settings</Button>
                 <Button variant="ghost" icon="download" onClick={() => setDialog({ kind: 'updates' })}>Check for updates</Button>
               </div>
             </div>
           ) : (
             <Stage src={stageSrc} error={viewError} zoom={zoom} onZoom={setZoom} turns={turnsShown} adjust={edits.adj}
               transparent={transparent} insetTop={chromeHidden ? 0 : 60} onScale={setScale} onShown={onShown}
+              enlarge={prefs.enlargeSmall} wheelNavigates={prefs.wheel === 'navigate'}
               onPrev={() => goTo(index - 1)} onNext={() => goTo(index + 1)} atStart={index === 0} atEnd={index === files.length - 1}
               panLocked={cropMode}
               onContextMenu={(e) => { e.preventDefault(); setMenu({ x: Math.min(e.clientX, window.innerWidth - 270), y: Math.min(e.clientY, window.innerHeight - 440), items: contextItems() }); }}
@@ -712,6 +732,17 @@ export default function App() {
         </>}>It won't go to the Recycle Bin, and this can't be undone.</Dialog>
       )}
       {dialog?.kind === 'updates' && <UpdatesDialog onClose={() => setDialog(null)} beforeInstall={guard} />}
+      {dialog?.kind === 'settings' && (
+        <SettingsDialog onClose={() => setDialog(null)} theme={theme} onTheme={setTheme} film={film} onFilm={setFilm}
+          prefs={prefs} onPrefs={setPrefs} onCheckUpdates={() => setDialog({ kind: 'updates' })} />
+      )}
+      {dialog?.kind === 'trash' && current && (
+        <Dialog title={`Move ${current.name} to the Recycle Bin?`} onCancel={() => setDialog(null)} actions={<>
+          <span className="gz-spacer" />
+          <Button variant="ghost" onClick={() => setDialog(null)}>Cancel</Button>
+          <Button variant="primary" icon="trash" autoFocus onClick={() => { setDialog(null); del(); }}>Move to Recycle Bin</Button>
+        </>}>You can restore it from the Recycle Bin, or press Ctrl+Z right after.</Dialog>
+      )}
       {dialog?.kind === 'shortcuts' && (
         <Dialog title="Keyboard shortcuts" onCancel={() => setDialog(null)} actions={<><span className="gz-spacer" /><Button variant="primary" autoFocus onClick={() => setDialog(null)}>Done</Button></>}>
           <div className="app-keys">

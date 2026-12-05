@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 use tauri::{ipc::Request, AppHandle, Manager};
 
+mod defaults;
 mod update;
 
 /// Everything Gazou lists in a folder. The webview draws most of these itself;
@@ -493,6 +494,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            defaults::default_status,
+            defaults::open_default_apps,
             update::check_update,
             update::download_update,
             update::install_update,

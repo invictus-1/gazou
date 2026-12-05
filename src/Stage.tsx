@@ -30,6 +30,10 @@ type Props = {
   onContextMenu: (e: React.MouseEvent) => void;
   overlay?: (rect: ImageRect) => React.ReactNode;
   panLocked?: boolean;
+  /** Fit enlarges images smaller than the window (otherwise they stay at 100%). */
+  enlarge?: boolean;
+  /** The wheel moves to the next / previous image; Ctrl+wheel still zooms. */
+  wheelNavigates?: boolean;
   children?: React.ReactNode;
 };
 
@@ -78,7 +82,8 @@ export function Stage(p: Props) {
   const availW = box.w - 2 * PAD, availH = box.h - p.insetTop - 2 * PAD;
   const iw = shown ? (quarter ? shown.h : shown.w) : 1;
   const ih = shown ? (quarter ? shown.w : shown.h) : 1;
-  const fit = shown && box.w ? Math.max(MIN_ZOOM, Math.min(availW / iw, availH / ih)) : 1;
+  const fitAll = Math.min(availW / iw, availH / ih);
+  const fit = shown && box.w ? Math.max(MIN_ZOOM, p.enlarge === false ? Math.min(1, fitAll) : fitAll) : 1;
   const scale = p.zoom ?? fit;
   useEffect(() => { if (shown) p.onScale(scale); }, [scale, shown]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -102,7 +107,17 @@ export function Stage(p: Props) {
     p.onZoom(z);
   }
 
+  const wheelNav = useRef({ acc: 0, until: 0 });
   function onWheel(e: React.WheelEvent) {
+    if (p.wheelNavigates && !e.ctrlKey) {
+      // One notch (or a short trackpad swipe) = one image, with a short pause between steps.
+      const w = wheelNav.current, now = performance.now();
+      w.acc += e.deltaMode === 1 ? e.deltaY * 40 : e.deltaY;
+      if (now < w.until || Math.abs(w.acc) < 60) return;
+      if (w.acc > 0 && !p.atEnd) p.onNext(); else if (w.acc < 0 && !p.atStart) p.onPrev();
+      w.acc = 0; w.until = now + 180;
+      return;
+    }
     if (!shown) return;
     const factor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0015));
     zoomAt(scale * factor, e.clientX, e.clientY);

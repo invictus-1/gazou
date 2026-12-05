@@ -9,6 +9,7 @@ const LAST_KEY = 'gazou.lastUpdateCheck';
 const DAY = 24 * 60 * 60 * 1000;
 
 export const autoUpdateOn = () => localStorage.getItem(AUTO_KEY) !== 'false';
+export const setAutoUpdate = (on: boolean) => localStorage.setItem(AUTO_KEY, String(on));
 
 type Phase =
   | { kind: 'checking' }
@@ -82,7 +83,7 @@ export function UpdatesDialog({ onClose, beforeInstall }: { onClose: () => void;
   const toggleAuto = () => {
     const next = !auto;
     setAuto(next);
-    localStorage.setItem(AUTO_KEY, String(next));
+    setAutoUpdate(next);
   };
 
   const busy = phase.kind === 'downloading' || phase.kind === 'installing';

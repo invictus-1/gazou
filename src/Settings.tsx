@@ -1,0 +1,158 @@
+import { useCallback, useEffect, useState } from 'react';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { getVersion } from '@tauri-apps/api/app';
+import { api, DefaultStatus, errText } from './api';
+import { Prefs } from './prefs';
+import { autoUpdateOn, setAutoUpdate } from './Updates';
+import { Button, Dialog, Icon, SegmentedControl } from './ui';
+
+export type Theme = 'dark' | 'light' | 'system';
+
+function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button type="button" role="switch" aria-checked={checked} aria-label={label} className="app-switch" onClick={() => onChange(!checked)}>
+      <span className="app-switch-knob" />
+    </button>
+  );
+}
+
+function Row({ label, desc, children }: { label: string; desc?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="app-set-row">
+      <div className="app-set-text">
+        <div className="app-set-label">{label}</div>
+        {desc && <div className="app-set-desc">{desc}</div>}
+      </div>
+      <div className="app-set-control">{children}</div>
+    </div>
+  );
+}
+
+/** Which image types open in Gazou, and the way to change it in Windows. */
+function DefaultViewer() {
+  const [status, setStatus] = useState<DefaultStatus | null>(null);
+  const [opened, setOpened] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(() => { api.defaultStatus().then(setStatus).catch(() => {}); }, []);
+  useEffect(() => {
+    refresh();
+    // Coming back from Windows Settings: show the new state.
+    const un = getCurrentWindow().onFocusChanged(({ payload }) => { if (payload) refresh(); });
+    return () => { un.then((f) => f()); };
+  }, [refresh]);
+
+  const all = !!status && status.types.every((t) => t.gazou);
+  const none = !!status && status.types.every((t) => !t.gazou);
+  const open = async () => {
+    setError(null);
+    try { await api.openDefaultApps(); setOpened(true); } catch (e) { setError(errText(e)); }
+  };
+
+  return (
+    <section className="app-set-section">
+      <h3>Default viewer</h3>
+      <div className="app-set-default">
+        <div className={'app-set-default-head' + (all ? ' is-all' : '')}>
+          <Icon name={all ? 'check' : 'image'} />
+          <div>
+            <strong>{!status ? 'Checking…' : all ? 'Gazou opens all your images' : none ? "Gazou isn't your default viewer" : 'Gazou opens some image types'}</strong>
+            <span>{all ? 'Double-click any image to open it here.' : 'Windows asks you to confirm this in its own Settings.'}</span>
+          </div>
+        </div>
+        {status && (
+          <div className="app-set-types">
+            {status.types.map((t) => (
+              <span key={t.label} className={'app-set-type' + (t.gazou ? ' is-on' : '')} title={t.exts.map((e) => '.' + e).join(' ')}>
+                {t.gazou && <Icon name="check" />}{t.label}
+              </span>
+            ))}
+          </div>
+        )}
+        {status && !status.registered ? (
+          <p className="app-set-note">
+            This copy of Gazou isn't registered with Windows, so it can't be picked as the default yet. Install it with Gazou Setup, then come back here.
+            {' '}<button type="button" className="app-link" onClick={() => api.openRepoPage('https://github.com/invictus-1/gazou/releases/latest')}>Get Gazou Setup</button>
+          </p>
+        ) : !all && (
+          <>
+            <div><Button variant="primary" icon="external" onClick={open}>Make Gazou the default…</Button></div>
+            <p className="app-set-note">
+              {opened
+                ? <>In the Settings window, choose <b>Set default</b> at the top (or pick Gazou for each type). This page updates when you come back.</>
+                : <>Opens Windows Settings → Default apps on Gazou's page.</>}
+            </p>
+          </>
+        )}
+        {error && <p className="app-set-note app-set-bad">{error}</p>}
+      </div>
+    </section>
+  );
+}
+
+export function SettingsDialog(p: {
+  onClose: () => void;
+  theme: Theme; onTheme: (t: Theme) => void;
+  film: boolean; onFilm: (v: boolean) => void;
+  prefs: Prefs; onPrefs: (p: Prefs) => void;
+  onCheckUpdates: () => void;
+}) {
+  const [version, setVersion] = useState('');
+  const [auto, setAuto] = useState(autoUpdateOn);
+  useEffect(() => { getVersion().then(setVersion).catch(() => {}); }, []);
+  const set = <K extends keyof Prefs>(k: K) => (v: Prefs[K]) => p.onPrefs({ ...p.prefs, [k]: v });
+
+  return (
+    <Dialog title="Settings" onCancel={p.onClose} actions={<><span className="gz-spacer" /><Button variant="primary" onClick={p.onClose}>Done</Button></>}>
+      <div className="app-settings">
+        <DefaultViewer />
+
+        <section className="app-set-section">
+          <h3>Appearance</h3>
+          <Row label="Theme">
+            <SegmentedControl<Theme> label="Theme" value={p.theme} onChange={p.onTheme}
+              options={[{ value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }, { value: 'system', label: 'Match Windows' }]} />
+          </Row>
+          <Row label="Filmstrip" desc="Thumbnails of the folder along the bottom. T shows or hides it.">
+            <Switch label="Filmstrip" checked={p.film} onChange={p.onFilm} />
+          </Row>
+        </section>
+
+        <section className="app-set-section">
+          <h3>Viewing</h3>
+          <Row label="Enlarge small images" desc="Fit small images to the window too. Off: they open at their real size.">
+            <Switch label="Enlarge small images" checked={p.prefs.enlargeSmall} onChange={set('enlargeSmall')} />
+          </Row>
+          <Row label="Mouse wheel" desc="Ctrl + wheel always zooms.">
+            <SegmentedControl<Prefs['wheel']> label="Mouse wheel" value={p.prefs.wheel} onChange={set('wheel')}
+              options={[{ value: 'zoom', label: 'Zoom' }, { value: 'navigate', label: 'Next / previous' }]} />
+          </Row>
+          <Row label="Slideshow speed">
+            <SegmentedControl<string> label="Slideshow speed" value={String(p.prefs.slideshowSeconds)} onChange={(v) => set('slideshowSeconds')(Number(v))}
+              options={[2, 4, 6, 10].map((s) => ({ value: String(s), label: `${s} s` }))} />
+          </Row>
+        </section>
+
+        <section className="app-set-section">
+          <h3>Editing and files</h3>
+          <Row label="Save rotations automatically" desc="R writes the rotation to the file right away, losslessly for JPEG, with Undo. Off: rotate, then Save.">
+            <Switch label="Save rotations automatically" checked={p.prefs.autoSaveRotation} onChange={set('autoSaveRotation')} />
+          </Row>
+          <Row label="Ask before deleting" desc="Deleted images go to the Recycle Bin either way.">
+            <Switch label="Ask before deleting" checked={p.prefs.confirmDelete} onChange={set('confirmDelete')} />
+          </Row>
+        </section>
+
+        <section className="app-set-section">
+          <h3>Updates</h3>
+          <Row label="Check for updates automatically" desc="Once a day, from Gazou's GitHub releases.">
+            <Switch label="Check for updates automatically" checked={auto} onChange={(v) => { setAuto(v); setAutoUpdate(v); }} />
+          </Row>
+          <Row label={`Gazou ${version}`}>
+            <Button icon="download" onClick={p.onCheckUpdates}>Check now</Button>
+          </Row>
+        </section>
+      </div>
+    </Dialog>
+  );
+}

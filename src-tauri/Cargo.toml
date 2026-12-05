@@ -20,6 +20,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 kamadak-exif = "0.5"
 natord = "1.0"
 ureq = { version = "2", features = ["json"] }
+winreg = "0.52"
 trash = "5"
 arboard = { version = "3", default-features = false, features = ["image-data"] }
 
