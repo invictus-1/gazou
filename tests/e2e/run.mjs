@@ -102,6 +102,8 @@ try {
   const toast = () => ev("document.querySelector('.app-toast')?.textContent ?? ''");
   const imgSrc = () => ev("[...document.querySelectorAll('.gz-stage img')].map(i => i.src).pop() ?? ''");
   const film = () => ev("[...document.querySelectorAll('.gz-film .gz-thumb')].map(b => b.title).join(',')");
+  // Waits for a notice with this text; another one may still be showing.
+  const toastSays = (re, ms = 8000) => until(async () => re.test(await toast()), ms);
   const until = async (fn, ms = 4000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await wait(100); } return v; };
   const imgRect = () => ev("(() => { const r = [...document.querySelectorAll('.gz-stage img.app-img')].pop()?.getBoundingClientRect(); return r && { x: r.x, y: r.y, w: r.width, h: r.height }; })()");
 
@@ -116,7 +118,7 @@ try {
 
   // Rotation is written to the JPEG, and undone.
   await key('r');
-  check('rotates and saves a JPEG', /Rotated and saved/.test(await until(toast)), await toast());
+  check('rotates and saves a JPEG', !!(await toastSays(/Rotated and saved/)), await toast());
   await key('z', ['ctrl']); await wait(1200);
 
   // Sort by date taken (from the fixtures' EXIF: 02, 03, 01).
@@ -183,14 +185,14 @@ try {
   check('adds text', (await ev("[...document.querySelectorAll('.app-marks-svg text')].map(t => t.textContent).join()")) === 'Hello');
   if (clipboard) {
     await key('c', ['ctrl']);
-    check('Ctrl+C copies the edited image', /Copied the edited image/.test(await until(toast)), await toast());
+    check('Ctrl+C copies the edited image', !!(await toastSays(/Copied the edited image/)), await toast());
   }
   await key('z', ['ctrl']); await wait(200);
   check('Ctrl+Z removes the last mark', (await ev("document.querySelectorAll('.app-marks-svg text').length")) === 0);
   // Saving keeps the photo's EXIF (camera, GPS) with the orientation reset.
   await key('Escape'); await wait(200);
   await key('s', ['ctrl']);
-  check('saves the marked-up JPEG', !!(await until(async () => /Saved 01-photo/.test(await toast()), 8000)), await toast());
+  check('saves the marked-up JPEG', !!(await toastSays(/Saved 01-photo/)), await toast());
   const saved = fs.readFileSync(path.join(dir, '01-photo.jpg'));
   check('the saved JPEG keeps its photo information', saved.includes(Buffer.from('TestCam')) && (saved.includes(Buffer.from([0x25, 0x88])) || saved.includes(Buffer.from([0x88, 0x25]))));
 
