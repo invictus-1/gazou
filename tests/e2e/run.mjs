@@ -32,20 +32,26 @@ const app = spawn(exe, [path.join(dir, '01-photo.jpg')], {
     WEBVIEW2_USER_DATA_FOLDER: path.join(tmp, 'webview'),
     GAZOU_DATA_DIR: path.join(tmp, 'data'),
   },
-  stdio: 'ignore',
+  stdio: ['ignore', 'pipe', 'pipe'],
 });
+// Kept for the report if the app doesn't start.
+let appLog = '', appExit = null;
+app.stdout.on('data', (d) => { appLog += d; });
+app.stderr.on('data', (d) => { appLog += d; });
+app.on('exit', (code) => { appExit = code; });
 
 const results = [];
 const check = (name, ok, detail = '') => {
   results.push({ name, ok });
-  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + String(detail).slice(0, 140) : ''}`);
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + String(detail).slice(0, name === 'run' ? 2000 : 140) : ''}`);
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let ws;
 try {
   let list;
-  for (let i = 0; i < 300; i++) {
+  // A first start on a fresh machine (WebView2 setting up its profile) can take a while.
+  for (let i = 0; i < 900 && appExit === null; i++) {
     try {
       list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
       if (list.find((t) => t.type === 'page' && t.url.includes('tauri.localhost'))) break;
@@ -53,7 +59,10 @@ try {
     await wait(100);
   }
   const page = list?.find((t) => t.type === 'page' && t.url.includes('tauri.localhost'));
-  if (!page) throw new Error('Gazou did not start (no DevTools page)');
+  if (!page) {
+    const pages = (list ?? []).map((t) => `${t.type} ${t.url}`).join('; ');
+    throw new Error(`Gazou did not start (no DevTools page). Exit: ${appExit}. Pages: ${pages || 'none'}. Output: ${appLog.slice(-800) || 'none'}`);
+  }
   ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((r, j) => { ws.addEventListener('open', r); ws.addEventListener('error', j); });
   let id = 0;
