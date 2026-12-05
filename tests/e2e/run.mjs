@@ -43,7 +43,7 @@ app.on('exit', (code) => { appExit = code; });
 const results = [];
 const check = (name, ok, detail = '') => {
   results.push({ name, ok });
-  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + String(detail).slice(0, name === 'run' ? 2000 : 140) : ''}`);
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + String(detail).slice(0, name === 'run' ? 4000 : 140) : ''}`);
 };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -63,7 +63,14 @@ try {
     const pages = (list ?? []).map((t) => `${t.type} ${t.url}`).join('; ');
     let procs = '';
     try { procs = execFileSync('tasklist', ['/fo', 'csv', '/nh'], { encoding: 'utf8' }).split(/\r?\n/).filter((l) => /gazou|webview|werfault/i.test(l)).join(' | '); } catch { /* none */ }
-    throw new Error(`Gazou did not start (no DevTools page). Exit: ${appExit}. Pages: ${pages || 'none'}. Processes: ${procs || 'none'}. Output: ${appLog.slice(-800) || 'none'}`);
+    let more = '';
+    try {
+      more = execFileSync('powershell', ['-NoProfile', '-Command',
+        "Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object { $_.CommandLine }; " +
+        "Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -ge 9000 } | ForEach-Object { \"$($_.LocalAddress):$($_.LocalPort) pid $($_.OwningProcess)\" }; " +
+        `Get-ChildItem -Name '${path.join(tmp, 'webview')}' -ErrorAction SilentlyContinue`], { encoding: 'utf8' }).replace(/\s+/g, ' ');
+    } catch (e) { more = String(e); }
+    throw new Error(`Gazou did not start (no DevTools page). Exit: ${appExit}. Pages: ${pages || 'none'}. Processes: ${procs || 'none'}. Output: ${appLog.slice(-800) || 'none'}. Browser: ${more}`);
   }
   ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((r, j) => { ws.addEventListener('open', r); ws.addEventListener('error', j); });
