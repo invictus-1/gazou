@@ -899,10 +899,22 @@ pub fn run() {
         // The webview can read every local drive (folderhost.rs), so it may only ever show Gazou.
         .plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("navigation-guard").on_navigation(|_, url| folderhost::allowed_navigation(url)).build())
         .setup(|app| {
-            if let Some(win) = app.get_webview_window("main") {
-                winstate::restore(&win);
-                folderhost::start(&win);
+            // The window is made here rather than from the config, so the tests can ask for
+            // WebView2's DevTools port: tests/e2e/run.mjs sets GAZOU_E2E_DEBUG_PORT. WebView2's own
+            // WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS isn't honoured everywhere (not on GitHub's
+            // Windows runners). The port only listens on this PC, and anything able to set this
+            // variable for Gazou could already set WebView2's.
+            let config = app.config().app.windows.iter().find(|w| w.label == "main").cloned().expect("main window config");
+            let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+            let port = std::env::var("GAZOU_E2E_DEBUG_PORT").ok().filter(|p| (1..=5).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()));
+            if let Some(port) = port {
+                builder = builder.additional_browser_args(&format!(
+                    "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port={port}"
+                ));
             }
+            let win = builder.build()?;
+            winstate::restore(&win);
+            folderhost::start(&win);
             Ok(())
         })
         .on_window_event(|win, event| match event {

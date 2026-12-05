@@ -28,7 +28,7 @@ const has = (f) => fs.existsSync(path.join(dir, f));
 const app = spawn(exe, [path.join(dir, '01-photo.jpg')], {
   env: {
     ...process.env,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+    GAZOU_E2E_DEBUG_PORT: String(port),
     WEBVIEW2_USER_DATA_FOLDER: path.join(tmp, 'webview'),
     GAZOU_DATA_DIR: path.join(tmp, 'data'),
   },
