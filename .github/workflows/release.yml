@@ -1,0 +1,68 @@
+# Builds Gazou Setup on Windows. Pushing a tag like v0.2.0 publishes it as a GitHub release,
+# which is where Gazou's "Check for updates" looks. Running it by hand just builds and keeps the exe.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+
+      - name: Check the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json | ConvertFrom-Json).version
+          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME doesn't match package.json version $v. Use npm run release." }
+
+      - run: npm ci
+
+      - name: Build Gazou and Gazou Setup
+        run: npm run setup
+
+      - name: Name the installer
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json | ConvertFrom-Json).version
+          Copy-Item "Gazou Setup.exe" "Gazou-Setup-$v.exe"
+          "VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $file = "Gazou-Setup-$env:VERSION.exe"
+          gh release view $env:GITHUB_REF_NAME *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME $file --clobber
+          } else {
+            gh release create $env:GITHUB_REF_NAME $file --title "Gazou $env:VERSION" --generate-notes
+          }
+
+      - name: Keep the installer (manual runs)
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gazou-setup
+          path: Gazou-Setup-*.exe

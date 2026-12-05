@@ -1,0 +1,267 @@
+// Gazou UI components, ported from the design system (window.Gazou bundle) to typed React.
+import React, { useState } from 'react';
+
+const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(' ');
+
+/* ---------- Icon ---------- */
+const C = (x: number, y: number, r: number) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
+const ICONS = {
+  'chevron-left': ['M14.5 5.5 8 12l6.5 6.5'],
+  'chevron-right': ['M9.5 5.5 16 12l-6.5 6.5'],
+  'rotate-left': ['M4.5 4.5v4.5H9', 'M4.9 9A7.75 7.75 0 1 1 4.6 14.6'],
+  'rotate-right': ['M19.5 4.5v4.5H15', 'M19.1 9A7.75 7.75 0 1 0 19.4 14.6'],
+  'flip-horizontal': ['M12 3.5v17', 'M9 7 4 17h5z', 'M15 7l5 10h-5z'],
+  'flip-vertical': ['M3.5 12h17', 'M7 9 17 4v5z', 'M7 15l10 5v-5z'],
+  crop: ['M7 3v14h14', 'M3 7h14v14'],
+  adjust: ['M4 7h8.5M17.5 7H20M4 17h2.5M11.5 17H20', C(15, 7, 2.25), C(9, 17, 2.25)],
+  'zoom-in': [C(10.5, 10.5, 6.5), 'M15.3 15.3 20 20', 'M10.5 8v5M8 10.5h5'],
+  'zoom-out': [C(10.5, 10.5, 6.5), 'M15.3 15.3 20 20', 'M8 10.5h5'],
+  fit: ['M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5'],
+  'actual-size': ['M3.5 5.5h17v13h-17z', 'M8 10v5M16 10v5M12 10.5v.01M12 14.5v.01'],
+  fullscreen: ['M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'],
+  info: [C(12, 12, 8.5), 'M12 11v5.5M12 7.75v.01'],
+  trash: ['M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13M10 11v5M14 11v5'],
+  'folder-open': ['M3.5 18.5V6a1 1 0 0 1 1-1h4.25l2 2H17a1 1 0 0 1 1 1v2.5', 'M3.5 18.5 6.5 10.5h14.5l-3 8z'],
+  save: ['M5 4h11l3 3v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z', 'M8.5 4v4.5h6V4', 'M8 20v-6h8v6'],
+  copy: ['M9 9h11v11H9z', 'M5.5 15H4V4h11v1.5'],
+  more: ['F:' + C(6, 12, 1.5), 'F:' + C(12, 12, 1.5), 'F:' + C(18, 12, 1.5)],
+  close: ['M6.5 6.5l11 11M17.5 6.5l-11 11'],
+  check: ['M5 12.5l4.5 4.5L19 7.5'],
+  undo: ['M9 14 4.5 9.5 9 5', 'M4.5 9.5H15a4.75 4.75 0 0 1 0 9.5h-3.5'],
+  redo: ['M15 14l4.5-4.5L15 5', 'M19.5 9.5H9a4.75 4.75 0 0 0 0 9.5h3.5'],
+  play: ['M8 5.5v13l10.5-6.5z'],
+  pause: ['M8.5 5.5v13M15.5 5.5v13'],
+  image: ['M4 5h16v14H4z', 'M4 16l4.5-4.5L12 15l2.5-2.5L20 18', C(15.5, 9, 1.5)],
+  grid: ['M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'],
+  'open-with': ['M14 4h6v6M20 4l-8.5 8.5', 'M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'],
+  folder: ['M3.5 18V6a1 1 0 0 1 1-1h4.25l2 2h8.75a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z'],
+  brightness: [C(12, 12, 3.75), 'M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4'],
+  contrast: [C(12, 12, 8.5), 'F:M12 3.5a8.5 8.5 0 0 1 0 17z'],
+  saturation: ['M12 3.5s6.25 6.6 6.25 10.75a6.25 6.25 0 0 1-12.5 0C5.75 10.1 12 3.5 12 3.5z'],
+  temperature: ['M10 13.5V5a2 2 0 1 1 4 0v8.5a4 4 0 1 1-4 0z', 'M12 9v6.5'],
+  alert: ['M12 4 2.75 19.5h18.5z', 'M12 10v4.5M12 17v.01'],
+  keyboard: ['M3 6.5h18v11H3z', 'M7 10h.01M10.5 10h.01M14 10h.01M17.5 10h.01M8 14h8'],
+  wallpaper: ['M3.5 5h17v11h-17z', 'M9 20h6M12 16v4'],
+  link: ['M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1', 'M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1'],
+  film: ['M3.5 15.5h17v4h-17z', 'M3.5 4.5h17v8h-17z'],
+  download: ['M12 4v11', 'M7.5 10.5 12 15l4.5-4.5', 'M5 19.5h14'],
+  external: ['M14 4h6v6M20 4l-8.5 8.5', 'M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'],
+} as const;
+export type IconName = keyof typeof ICONS;
+
+export function Icon({ name, size, label, className }: { name: IconName; size?: number; label?: string; className?: string }) {
+  const paths = ICONS[name] ?? ICONS.image;
+  return (
+    <svg className={cx('gz-icon', className)} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75}
+      strokeLinecap="round" strokeLinejoin="round" style={size ? { width: size, height: size } : undefined}
+      aria-hidden={label ? undefined : true} role={label ? 'img' : undefined} aria-label={label}>
+      {paths.map((d, i) => (d.startsWith('F:') ? <path key={i} d={d.slice(2)} fill="currentColor" stroke="none" /> : <path key={i} d={d} />))}
+    </svg>
+  );
+}
+
+/* ---------- Kbd ---------- */
+export function Kbd({ keys, children }: { keys?: string; children?: React.ReactNode }) {
+  if (keys == null) return <kbd className="gz-kbd">{children}</kbd>;
+  const parts = keys === '+' ? ['+'] : keys.split(/\+(?!$)/);
+  return (
+    <span className="gz-kbds">
+      {parts.map((k, i) => (
+        <React.Fragment key={i}>
+          {i > 0 && <span className="gz-kbds-plus" aria-hidden>+</span>}
+          <kbd className="gz-kbd">{k}</kbd>
+        </React.Fragment>
+      ))}
+    </span>
+  );
+}
+
+/* ---------- IconButton ---------- */
+type IconButtonProps = Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & {
+  icon: IconName; label: string; shortcut?: string; active?: boolean; tone?: 'danger'; tipPlacement?: 'top' | 'bottom';
+};
+export function IconButton({ icon, label, shortcut, active, tone, tipPlacement, className, ...rest }: IconButtonProps) {
+  return (
+    <button {...rest} type="button" className={cx('gz-iconbtn', tone === 'danger' && 'gz-iconbtn-danger', tipPlacement === 'top' && 'gz-tip-up', className)}
+      aria-label={label} aria-pressed={active == null ? undefined : !!active} aria-keyshortcuts={shortcut}>
+      <Icon name={icon} />
+      <span className="gz-tip" role="presentation">{label}{shortcut && <Kbd keys={shortcut} />}</span>
+    </button>
+  );
+}
+
+/* ---------- Button ---------- */
+type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'quiet' | 'ghost' | 'danger'; icon?: IconName; pending?: boolean };
+export function Button({ variant = 'quiet', icon, pending, className, children, type, ...rest }: ButtonProps) {
+  return (
+    <button {...rest} type={type ?? 'button'} className={cx('gz-btn', 'gz-btn-' + variant, className)}>
+      {icon && <Icon name={icon} />}
+      {children}
+      {pending && <span className="gz-btn-dot" aria-label="Unsaved changes" />}
+    </button>
+  );
+}
+
+/* ---------- Toolbar ---------- */
+export function Toolbar({ children, docked, label, className, style }: { children?: React.ReactNode; docked?: boolean; label?: string; className?: string; style?: React.CSSProperties }) {
+  return <div role="toolbar" aria-label={label ?? 'Image tools'} className={cx('gz-toolbar', docked && 'gz-toolbar-docked', className)} style={style}>{children}</div>;
+}
+export const ToolbarDivider = () => <span className="gz-divider" role="separator" />;
+
+export function FileTitle({ name, index, total }: { name: string; index?: number; total?: number }) {
+  const dot = name.lastIndexOf('.');
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  return (
+    <span className="gz-filetitle" title={name}>
+      <span className="gz-filetitle-file"><span className="gz-filetitle-name">{stem}</span>{ext && <span className="gz-filetitle-ext">{ext}</span>}</span>
+      {total ? <span className="gz-counter">{index} / {total}</span> : null}
+    </span>
+  );
+}
+
+/* ---------- ZoomControl ---------- */
+export function ZoomControl(p: {
+  zoom: number; mode: 'fit' | 'actual' | 'custom'; onZoomIn: () => void; onZoomOut: () => void; onFit: () => void; onActual: () => void;
+}) {
+  const pct = Math.round(p.zoom * 100) + '%';
+  return (
+    <div className="gz-zoom" role="group" aria-label="Zoom">
+      <IconButton icon="zoom-out" label="Zoom out" shortcut="−" onClick={p.onZoomOut} />
+      <button type="button" className="gz-zoom-value gz-focusable" onClick={p.onFit} title="Click to fit (0)" aria-label={`Zoom ${pct}, click to fit`}>{pct}</button>
+      <IconButton icon="zoom-in" label="Zoom in" shortcut="+" onClick={p.onZoomIn} />
+      <IconButton icon="fit" label="Fit to window" shortcut="0" active={p.mode === 'fit'} onClick={p.onFit} />
+      <IconButton icon="actual-size" label="Actual size" shortcut="1" active={p.mode === 'actual'} onClick={p.onActual} />
+    </div>
+  );
+}
+
+/* ---------- SegmentedControl ---------- */
+export function SegmentedControl<T extends string>(p: {
+  options: Array<{ value: T; label?: string; icon?: IconName; title?: string }>; value: T; onChange: (v: T) => void; label?: string; fullWidth?: boolean;
+}) {
+  return (
+    <div className={cx('gz-seg', p.fullWidth && 'gz-seg-full')} role="radiogroup" aria-label={p.label}>
+      {p.options.map((o) => (
+        <button key={o.value} type="button" role="radio" aria-checked={o.value === p.value} title={o.title} onClick={() => p.onChange(o.value)}>
+          {o.icon && <Icon name={o.icon} />}{o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/* ---------- Slider: ←/→ belong to image navigation, so the slider steps with ↑/↓ ---------- */
+export function Slider(p: { label: string; icon?: IconName; min?: number; max?: number; value: number; defaultValue?: number; onChange: (v: number) => void }) {
+  const min = p.min ?? -100, max = p.max ?? 100, def = p.defaultValue ?? 0;
+  const shown = (p.value > 0 && min < 0 ? '+' : '') + p.value;
+  return (
+    <label className="gz-slider">
+      <span className="gz-slider-label" onDoubleClick={(e) => { e.preventDefault(); p.onChange(def); }} title="Double-click to reset">
+        {p.icon && <Icon name={p.icon} />}{p.label}
+      </span>
+      <span className={cx('gz-slider-value', p.value !== def && 'gz-slider-value-changed')}>{shown}</span>
+      <input type="range" min={min} max={max} step={1} value={p.value}
+        onChange={(e) => p.onChange(Number(e.target.value))}
+        onDoubleClick={() => p.onChange(def)}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); (e.target as HTMLInputElement).blur(); }
+        }} />
+    </label>
+  );
+}
+
+/* ---------- Panels ---------- */
+export function PanelSection({ title, action, children }: { title?: string; action?: React.ReactNode; children?: React.ReactNode }) {
+  return (
+    <section className="gz-section" aria-label={title}>
+      {title && <div className="gz-section-head"><span>{title}</span>{action}</div>}
+      {children}
+    </section>
+  );
+}
+export function Panel({ title, onClose, footer, children }: { title: string; onClose?: () => void; footer?: React.ReactNode; children?: React.ReactNode }) {
+  return (
+    <aside className="gz-panel" aria-label={title}>
+      <div className="gz-panel-head"><span className="gz-panel-title">{title}</span>{onClose && <IconButton icon="close" label="Close" shortcut="Esc" onClick={onClose} />}</div>
+      <div className="gz-panel-body">{children}</div>
+      {footer && <div className="gz-panel-foot">{footer}</div>}
+    </aside>
+  );
+}
+export function MetaList({ rows }: { rows: Array<[string, React.ReactNode]> }) {
+  return (
+    <dl className="gz-meta">
+      {rows.map(([k, v], i) => <React.Fragment key={i}><dt>{k}</dt><dd>{v}</dd></React.Fragment>)}
+    </dl>
+  );
+}
+
+/* ---------- ContextMenu ---------- */
+export type MenuItem = { icon: IconName; label: string; shortcut?: string; danger?: boolean; disabled?: boolean; run: () => void } | '-';
+export function ContextMenu({ items, style, onDone }: { items: MenuItem[]; style?: React.CSSProperties; onDone: () => void }) {
+  return (
+    <div className="gz-menu" role="menu" style={style} onContextMenu={(e) => e.preventDefault()}>
+      {items.map((it, i) =>
+        it === '-' ? <div key={i} className="gz-menu-sep" role="separator" /> : (
+          <button key={i} type="button" role="menuitem" disabled={it.disabled} className={cx('gz-menu-item', it.danger && 'gz-menu-item-danger')}
+            onClick={() => { onDone(); it.run(); }} autoFocus={i === 0}>
+            <Icon name={it.icon} /><span className="gz-menu-item-label">{it.label}</span>{it.shortcut && <Kbd keys={it.shortcut} />}
+          </button>
+        ))}
+    </div>
+  );
+}
+
+/* ---------- Toast ---------- */
+export function Toast(p: { tone?: 'success' | 'neutral' | 'danger'; icon?: IconName; children?: React.ReactNode; actionLabel?: string; onAction?: () => void; onClose?: () => void }) {
+  const tone = p.tone ?? 'neutral';
+  const icon = p.icon ?? (tone === 'success' ? 'check' : tone === 'danger' ? 'alert' : 'info');
+  return (
+    <div className={cx('gz-toast', 'gz-toast-' + tone)} role={tone === 'danger' ? 'alert' : 'status'}>
+      <span className="gz-toast-icon"><Icon name={icon} /></span>
+      <span className="gz-toast-text">{p.children}</span>
+      {p.actionLabel && <button type="button" className="gz-toast-action" onClick={p.onAction}>{p.actionLabel}</button>}
+      {p.onClose && <IconButton icon="close" label="Dismiss" className="gz-toast-close" onClick={p.onClose} tipPlacement="top" />}
+    </div>
+  );
+}
+
+/* ---------- EmptyState ---------- */
+export function EmptyState({ onOpen, over, recent, onOpenRecent }: { onOpen: () => void; over: boolean; recent: string[]; onOpenRecent: (p: string) => void }) {
+  return (
+    <div className="gz-empty" data-over={over ? 'true' : undefined}>
+      <Icon name="image" className="gz-empty-icon" />
+      <h1 className="gz-empty-title">{over ? 'Drop to open' : 'Drop an image here'}</h1>
+      <p className="gz-empty-hint">or <Button variant="primary" icon="folder-open" onClick={onOpen}>Open…</Button> <Kbd keys="Ctrl+O" /></p>
+      {recent.length > 0 && (
+        <div className="gz-empty-recent">
+          <div className="gz-empty-recent-head">Recent</div>
+          {recent.map((r) => (
+            <button key={r} type="button" className="gz-menu-item" onClick={() => onOpenRecent(r)}>
+              <Icon name="folder" /><span className="gz-menu-item-label">{r}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------- Dialog ---------- */
+export function Dialog({ title, children, actions, onCancel }: { title: string; children?: React.ReactNode; actions: React.ReactNode; onCancel: () => void }) {
+  return (
+    <div className="app-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
+      <div className="app-dialog" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="gz-panel-title">{title}</div>
+        {children && <div className="app-dialog-body">{children}</div>}
+        <div className="app-dialog-actions">{actions}</div>
+      </div>
+    </div>
+  );
+}
+
+export function useToggle(initial = false) {
+  const [v, set] = useState(initial);
+  return [v, () => set((x) => !x), set] as const;
+}

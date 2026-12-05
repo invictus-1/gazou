@@ -1,0 +1,61 @@
+/* Gazou tokens: generated from the design system tokens.json */
+:root, [data-theme="dark"] {
+  --canvas: #0c0d0f;
+  --surface: #16181b;
+  --surface-raised: #202328;
+  --scrim: rgba(12, 13, 15, 0.78);
+  --line: #30343a;
+  --line-strong: #6a717a;
+  --ink: #eceef0;
+  --ink-muted: #a0a7b0;
+  --accent: #ff8b42;
+  --on-accent: #1d0c02;
+  --accent-soft: #3b2414;
+  --accent-ink: #ffa266;
+  --focus-ring: var(--accent);
+  --danger: #ff7a70;
+  --success: #5cd08e;
+  --checker-a: #24272b;
+  --checker-b: #1a1c1f;
+  --shadow-float: 0 8px 28px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+[data-theme="light"] {
+  --canvas: #ececee;
+  --surface: #ffffff;
+  --surface-raised: #f4f4f6;
+  --scrim: rgba(255, 255, 255, 0.84);
+  --line: #d6d9dd;
+  --line-strong: #7a8089;
+  --ink: #16181b;
+  --ink-muted: #596069;
+  --accent: #c4500c;
+  --on-accent: #ffffff;
+  --accent-soft: #fde9db;
+  --accent-ink: #a8430a;
+  --focus-ring: var(--accent);
+  --danger: #c42b1f;
+  --success: #1c7a44;
+  --checker-a: #ffffff;
+  --checker-b: #e3e4e7;
+  --shadow-float: 0 8px 28px rgba(22, 24, 27, 0.16), 0 0 0 1px rgba(22, 24, 27, 0.08);
+}
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-full: 999px;
+  --size-hit: 32px;
+  --size-icon: 18px;
+  --size-toolbar: 44px;
+  --size-thumb: 56px;
+  --size-filmstrip: 76px;
+  --size-panel: 288px;
+  --font-sans: "IBM Plex Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+}

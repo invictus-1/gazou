@@ -1,0 +1,402 @@
+//! Gazou Setup: an animated per-user installer and uninstaller.
+//!
+//! The release build of Gazou is embedded in this exe. Installing copies it to
+//! %LOCALAPPDATA%\Programs\Gazou, registers it for image files (so it shows in
+//! "Open with" and in Settings → Default apps), adds shortcuts and an entry in
+//! Settings → Apps. No administrator rights are needed. The same exe, copied
+//! next to Gazou as "Uninstall Gazou.exe", removes everything again.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use serde::{Deserialize, Serialize};
+use std::fs::{self, OpenOptions};
+use std::io::{ErrorKind, Write};
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindowBuilder};
+use winreg::enums::*;
+use winreg::{RegKey, RegValue};
+
+static PAYLOAD: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src-tauri/target/release/gazou.exe"));
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const APP: &str = "Gazou";
+const EXE: &str = "Gazou.exe";
+const UNINSTALLER: &str = "Uninstall Gazou.exe";
+const PROGID: &str = "Gazou.Image";
+const CAPABILITIES: &str = r"Software\Gazou\Capabilities";
+const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Gazou";
+const IDENTIFIER: &str = "app.gazou.viewer";
+const EXTS: &[&str] = &["jpg", "jpeg", "jfif", "jpe", "png", "gif", "webp", "avif", "bmp", "dib", "ico", "tif", "tiff", "svg"];
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+#[link(name = "shell32")]
+extern "system" {
+    fn SHChangeNotify(event: i32, flags: u32, a: *const core::ffi::c_void, b: *const core::ffi::c_void);
+}
+/// Tells Explorer that file associations changed, so icons and "Open with" refresh.
+fn notify_shell() {
+    const SHCNE_ASSOCCHANGED: i32 = 0x0800_0000;
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, 0, std::ptr::null(), std::ptr::null()) };
+}
+
+fn install_dir() -> PathBuf {
+    dirs::data_local_dir().unwrap_or_default().join("Programs").join(APP)
+}
+fn start_menu_link() -> PathBuf {
+    dirs::data_dir().unwrap_or_default().join(r"Microsoft\Windows\Start Menu\Programs").join("Gazou.lnk")
+}
+fn desktop_link() -> Option<PathBuf> {
+    dirs::desktop_dir().map(|d| d.join("Gazou.lnk"))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Install,
+    /// Started by Gazou's "Install update": waits for Gazou to close, installs, reopens it.
+    Update,
+    Uninstall,
+}
+
+struct AppState {
+    mode: Mode,
+    /// Set after a successful uninstall: the folder to remove once this exe has exited.
+    cleanup: Mutex<Option<PathBuf>>,
+}
+
+#[derive(Serialize)]
+struct Info {
+    mode: &'static str,
+    version: &'static str,
+    dir: String,
+    /// Version already installed, if any (an upgrade or reinstall).
+    installed: Option<String>,
+    size_mb: f32,
+    /// Whether a desktop shortcut exists now (an update keeps it as it is).
+    desktop_link: bool,
+}
+
+#[derive(Deserialize)]
+struct InstallOpts {
+    desktop: bool,
+    /// Wait (up to ~15 s) for a running Gazou to close instead of failing at once.
+    #[serde(default)]
+    wait: bool,
+}
+
+#[derive(Deserialize)]
+struct UninstallOpts {
+    purge: bool,
+}
+
+#[derive(Serialize, Clone)]
+struct Progress {
+    step: u8,
+    /// 0..1 within the step.
+    pct: f32,
+}
+
+fn installed_version() -> Option<String> {
+    let k = RegKey::predef(HKEY_CURRENT_USER).open_subkey(UNINSTALL_KEY).ok()?;
+    k.get_value::<String, _>("DisplayVersion").ok()
+}
+
+#[tauri::command]
+fn info(state: State<AppState>) -> Info {
+    Info {
+        mode: match state.mode {
+            Mode::Install => "install",
+            Mode::Update => "update",
+            Mode::Uninstall => "uninstall",
+        },
+        version: VERSION,
+        dir: install_dir().display().to_string(),
+        installed: installed_version(),
+        size_mb: PAYLOAD.len() as f32 / 1_048_576.0,
+        desktop_link: desktop_link().map(|p| p.exists()).unwrap_or(false),
+    }
+}
+
+/// True when Gazou is running from `exe` (Windows will not let a running exe be opened for writing).
+fn in_use(exe: &Path) -> bool {
+    exe.exists()
+        && matches!(OpenOptions::new().write(true).open(exe), Err(e) if e.raw_os_error() == Some(32) || e.kind() == ErrorKind::PermissionDenied)
+}
+
+fn err<E: std::fmt::Display>(what: &str) -> impl FnOnce(E) -> String + '_ {
+    move |e| format!("{what}: {e}")
+}
+
+#[tauri::command]
+async fn install(app: AppHandle, opts: InstallOpts) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || do_install(&app, opts)).await.map_err(|e| e.to_string())?
+}
+
+fn do_install(app: &AppHandle, opts: InstallOpts) -> Result<(), String> {
+    let emit = |step: u8, pct: f32| {
+        let _ = app.emit("progress", Progress { step, pct });
+    };
+    let dir = install_dir();
+    let exe = dir.join(EXE);
+
+    // 0: prepare
+    emit(0, 0.0);
+    let mut tries = if opts.wait { 30 } else { 0 };
+    while in_use(&exe) {
+        if tries == 0 {
+            return Err("in_use".into());
+        }
+        tries -= 1;
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    fs::create_dir_all(&dir).map_err(err("Couldn't create the install folder"))?;
+    emit(0, 1.0);
+
+    // 1: copy Gazou (to a temp name first, so a failed copy never leaves a broken exe)
+    let tmp = dir.join("Gazou.exe.partial");
+    {
+        let mut f = fs::File::create(&tmp).map_err(err("Couldn't write Gazou"))?;
+        let chunk = 512 * 1024;
+        let total = PAYLOAD.len();
+        for (i, part) in PAYLOAD.chunks(chunk).enumerate() {
+            f.write_all(part).map_err(err("Couldn't write Gazou"))?;
+            emit(1, (((i + 1) * chunk).min(total)) as f32 / total as f32);
+        }
+        f.sync_all().map_err(err("Couldn't write Gazou"))?;
+    }
+    if let Err(e) = fs::rename(&tmp, &exe) {
+        let _ = fs::remove_file(&tmp);
+        return Err(if e.raw_os_error() == Some(32) || e.kind() == ErrorKind::PermissionDenied { "in_use".into() } else { format!("Couldn't replace Gazou: {e}") });
+    }
+    // The uninstaller is this very exe, run with --uninstall.
+    if let Ok(me) = std::env::current_exe() {
+        let target = dir.join(UNINSTALLER);
+        if me != target {
+            fs::copy(&me, &target).map_err(err("Couldn't add the uninstaller"))?;
+        }
+    }
+
+    // 2: register for image files and in Settings → Apps
+    emit(2, 0.0);
+    register(&dir, &exe).map_err(err("Couldn't register image types"))?;
+    emit(2, 1.0);
+
+    // 3: shortcuts
+    emit(3, 0.0);
+    make_link(&exe, &start_menu_link())?;
+    if let Some(d) = desktop_link() {
+        if opts.desktop {
+            make_link(&exe, &d)?;
+        } else {
+            let _ = fs::remove_file(d); // an earlier install may have added one
+        }
+    }
+    emit(3, 1.0);
+
+    // 4: tell Explorer
+    notify_shell();
+    emit(4, 1.0);
+    Ok(())
+}
+
+fn make_link(exe: &Path, at: &Path) -> Result<(), String> {
+    if let Some(p) = at.parent() {
+        let _ = fs::create_dir_all(p);
+    }
+    let mut link = mslnk::ShellLink::new(exe).map_err(|e| format!("Couldn't create a shortcut: {e:?}"))?;
+    link.set_working_dir(exe.parent().map(|p| p.display().to_string()));
+    link.set_name(Some("A fast, quiet image viewer".into()));
+    link.create_lnk(at).map_err(|e| format!("Couldn't create a shortcut: {e:?}"))
+}
+
+fn register(dir: &Path, exe: &Path) -> std::io::Result<()> {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let exe_s = exe.display().to_string();
+    let open = format!("\"{exe_s}\" \"%1\"");
+    let icon = format!("\"{exe_s}\",0");
+
+    // A ProgID that image types can point at.
+    let (p, _) = hkcu.create_subkey(format!(r"Software\Classes\{PROGID}"))?;
+    p.set_value("", &"Image")?;
+    p.create_subkey("DefaultIcon")?.0.set_value("", &icon)?;
+    p.create_subkey(r"shell\open")?.0.set_value("FriendlyAppName", &APP)?;
+    p.create_subkey(r"shell\open\command")?.0.set_value("", &open)?;
+
+    // The application itself, for "Open with".
+    let (a, _) = hkcu.create_subkey(r"Software\Classes\Applications\Gazou.exe")?;
+    a.set_value("FriendlyAppName", &APP)?;
+    a.create_subkey("DefaultIcon")?.0.set_value("", &icon)?;
+    a.create_subkey(r"shell\open\command")?.0.set_value("", &open)?;
+    let (types, _) = a.create_subkey("SupportedTypes")?;
+
+    // Capabilities, so Gazou is listed in Settings → Default apps.
+    let (cap, _) = hkcu.create_subkey(CAPABILITIES)?;
+    cap.set_value("ApplicationName", &APP)?;
+    cap.set_value("ApplicationDescription", &"A fast, quiet image viewer")?;
+    cap.set_value("ApplicationIcon", &icon)?;
+    let (assoc, _) = cap.create_subkey("FileAssociations")?;
+    hkcu.create_subkey(r"Software\RegisteredApplications")?.0.set_value(APP, &CAPABILITIES)?;
+
+    let none = RegValue { vtype: REG_NONE, bytes: vec![] };
+    for ext in EXTS {
+        let dot = format!(".{ext}");
+        types.set_value(&dot, &"")?;
+        assoc.set_value(&dot, &PROGID)?;
+        hkcu.create_subkey(format!(r"Software\Classes\{dot}\OpenWithProgids"))?.0.set_raw_value(PROGID, &none)?;
+    }
+
+    // Settings → Apps → Installed apps.
+    let (u, _) = hkcu.create_subkey(UNINSTALL_KEY)?;
+    u.set_value("DisplayName", &APP)?;
+    u.set_value("DisplayVersion", &VERSION)?;
+    u.set_value("Publisher", &APP)?;
+    u.set_value("DisplayIcon", &exe_s)?;
+    u.set_value("InstallLocation", &dir.display().to_string())?;
+    u.set_value("UninstallString", &format!("\"{}\" --uninstall", dir.join(UNINSTALLER).display()))?;
+    u.set_value("EstimatedSize", &((PAYLOAD.len() * 2 / 1024) as u32))?;
+    u.set_value("NoModify", &1u32)?;
+    u.set_value("NoRepair", &1u32)?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn uninstall(app: AppHandle, opts: UninstallOpts) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || do_uninstall(&app, opts)).await.map_err(|e| e.to_string())?
+}
+
+fn do_uninstall(app: &AppHandle, opts: UninstallOpts) -> Result<(), String> {
+    let emit = |step: u8, pct: f32| {
+        let _ = app.emit("progress", Progress { step, pct });
+    };
+    let dir = install_dir();
+    let exe = dir.join(EXE);
+
+    emit(0, 0.0);
+    if in_use(&exe) {
+        return Err("in_use".into());
+    }
+    emit(0, 1.0);
+
+    // 1: shortcuts
+    let _ = fs::remove_file(start_menu_link());
+    if let Some(d) = desktop_link() {
+        let _ = fs::remove_file(d);
+    }
+    emit(1, 1.0);
+
+    // 2: registry
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let _ = hkcu.delete_subkey_all(format!(r"Software\Classes\{PROGID}"));
+    let _ = hkcu.delete_subkey_all(r"Software\Classes\Applications\Gazou.exe");
+    let _ = hkcu.delete_subkey_all(r"Software\Gazou");
+    if let Ok(k) = hkcu.open_subkey_with_flags(r"Software\RegisteredApplications", KEY_SET_VALUE) {
+        let _ = k.delete_value(APP);
+    }
+    for ext in EXTS {
+        if let Ok(k) = hkcu.open_subkey_with_flags(format!(r"Software\Classes\.{ext}\OpenWithProgids"), KEY_SET_VALUE) {
+            let _ = k.delete_value(PROGID);
+        }
+    }
+    let _ = hkcu.delete_subkey_all(UNINSTALL_KEY);
+    notify_shell();
+    emit(2, 1.0);
+
+    // 3: files
+    fs::remove_file(&exe).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(err("Couldn't remove Gazou"))?;
+    emit(3, 0.5);
+    if opts.purge {
+        // Settings, thumbnail cache and WebView data.
+        for base in [dirs::data_local_dir(), dirs::data_dir()].into_iter().flatten() {
+            let _ = fs::remove_dir_all(base.join(IDENTIFIER));
+        }
+    }
+    // This exe may be running from the install folder: remove the folder after we exit.
+    if let Some(state) = app.try_state::<AppState>() {
+        *state.cleanup.lock().unwrap() = Some(dir);
+    }
+    emit(3, 1.0);
+    emit(4, 1.0);
+    Ok(())
+}
+
+#[tauri::command]
+fn launch() -> Result<(), String> {
+    Command::new(install_dir().join(EXE))
+        .current_dir(install_dir())
+        .creation_flags(DETACHED_PROCESS)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Couldn't start Gazou: {e}"))
+}
+
+/// Opens Gazou's page in Settings → Default apps, where it can be made the default viewer.
+#[tauri::command]
+fn open_default_apps() -> Result<(), String> {
+    Command::new("cmd")
+        .args(["/c", "start", "", "ms-settings:defaultapps?registeredAppUser=Gazou"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn quit(app: AppHandle, state: State<AppState>) {
+    if let Some(dir) = state.cleanup.lock().unwrap().take() {
+        // Once this process has exited, remove the install folder and the uninstaller in it.
+        // Retries for up to ~30 s in case the exe is still locked. raw_arg: cmd has its own quoting rules.
+        let d = dir.display();
+        let script = format!("/c for /l %i in (1,1,15) do @(ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{d}\" 2>nul & if not exist \"{d}\" exit)");
+        let _ = Command::new("cmd")
+            .raw_arg(script)
+            .current_dir(std::env::temp_dir())
+            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+            .spawn();
+    }
+    app.exit(0);
+}
+
+fn main() {
+    let me = std::env::current_exe().ok();
+    let named_uninstaller = me.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().eq_ignore_ascii_case(UNINSTALLER)).unwrap_or(false);
+    let has = |flag: &str| std::env::args().any(|a| a == flag);
+    let mode = if named_uninstaller || has("--uninstall") {
+        Mode::Uninstall
+    } else if has("--update") {
+        Mode::Update
+    } else {
+        Mode::Install
+    };
+
+    tauri::Builder::default()
+        .manage(AppState { mode, cleanup: Mutex::new(None) })
+        .invoke_handler(tauri::generate_handler![info, install, uninstall, launch, open_default_apps, quit])
+        .setup(move |app| {
+            let config = app.config().app.windows.first().cloned().expect("window config");
+            // Keep the setup's WebView data out of the user's profile and out of the install folder.
+            let data = std::env::temp_dir().join("gazou-setup-webview");
+            WebviewWindowBuilder::from_config(app.handle(), &config)?
+                .title(match mode {
+                    Mode::Install => "Gazou Setup",
+                    Mode::Update => "Updating Gazou",
+                    Mode::Uninstall => "Uninstall Gazou",
+                })
+                .data_directory(data)
+                .build()?;
+            // Safety net: show the window even if the page never asks to be shown.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(1500));
+                if let Some(w) = handle.get_webview_window("main") {
+                    let _ = w.show();
+                }
+            });
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running Gazou Setup");
+}
