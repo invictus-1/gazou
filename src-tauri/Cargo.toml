@@ -3,6 +3,7 @@ name = "gazou"
 version = "0.1.1"
 description = "A fast, quiet image viewer"
 edition = "2021"
+license = "MIT"
 
 [lib]
 name = "gazou_lib"

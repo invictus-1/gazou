@@ -66,3 +66,7 @@ This sets the version in every file that has one, commits, tags `v0.2.0` and pus
 - `src/edit.ts`: the edit maths, shared by the on-screen preview and the saved file
 - `src/ui/`: the design system's components in TypeScript
 - `installer/src-tauri/src/main.rs`: Gazou Setup (copy, file-type registration, shortcuts, uninstall); `installer/ui/`: its animated screens
+
+## License
+
+[MIT](LICENSE). The bundled IBM Plex fonts are under the SIL Open Font License.
