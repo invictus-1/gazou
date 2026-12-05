@@ -27,7 +27,7 @@ npm run tauri dev -- -- "C:\path\to\photo.jpg"
 npm run setup
 ```
 
-This builds Gazou, then **Gazou Setup** (`installer/`), an animated installer that carries Gazou inside it, and copies it to `Gazou Setup.exe` in the project folder. Setup installs for the current user (no admin) into `%LOCALAPPDATA%\Programs\Gazou`, adds Start menu and (optionally) desktop shortcuts, registers Gazou for JPEG, PNG, GIF, WebP, AVIF, BMP, ICO, TIFF and SVG, and lists it in **Settings → Apps** with an uninstaller (the same exe, run with `--uninstall`). Its last screen has a button that opens **Settings → Default apps** on Gazou's page, where **Set default** makes it the default viewer.
+This builds Gazou, then **Gazou Setup** (`installer/`), an animated installer that carries Gazou inside it, and copies it to `Gazou Setup.exe` in the project folder. Setup installs for the current user (no admin) into `%LOCALAPPDATA%\Programs\Gazou`, adds Start menu and (optionally) desktop shortcuts, registers Gazou for JPEG, PNG, GIF, WebP, AVIF, BMP, ICO, TIFF and SVG, and lists it in **Settings → Apps** with an uninstaller (the same exe, run with `--uninstall`). Its last screen has a button that opens **Settings → Default apps** on Gazou's page, where you pick Gazou for each file type (some Windows versions also show a **Set default** button that does them all).
 
 To preview the setup screens in a browser without installing anything, serve the `installer` folder and open `preview/` (it fakes the backend; add `?mode=uninstall`, `?mode=update`, `?installed=0.0.9` or `?fail=in_use` to see the other states).
 
@@ -42,7 +42,7 @@ To preview the setup screens in a browser without installing anything, serve the
 | Rotate | R / Shift+R. JPEG: only the EXIF orientation changes, pixels untouched. PNG, WebP, BMP, TIFF: rotated and re-encoded losslessly. Saved after a short pause, so several presses are one write. Undo in the toast or Ctrl+Z. |
 | Edit | Flip, crop (free, original, 1:1, 4:3, 16:9), brightness, contrast, saturation, warmth. Never auto-saved: Save (Ctrl+S) or Save as (Ctrl+Shift+S). Leaving with unsaved edits asks first. |
 | Files | Delete to Recycle Bin with Undo, Shift+Delete for permanent, copy image, copy path, show in folder, open with, set as desktop background. |
-| Settings | More → Settings (Ctrl+,), or Settings on the start screen. Default viewer: shows which image types open in Gazou and takes you to Windows' Default apps page to change it. Also theme (dark, light, match Windows), filmstrip, enlarge small images, mouse wheel (zoom or next/previous), slideshow speed, auto-save rotations, ask before deleting, automatic update checks. |
+| Settings | More → Settings (Ctrl+,), or Settings on the start screen. Default viewer: shows which image types open in Gazou and takes you to Gazou's page in Windows' Default apps to change it. Also theme (dark, light, match Windows), filmstrip, enlarge small images, mouse wheel (zoom or next/previous), slideshow speed, auto-save rotations, ask before deleting, automatic update checks. |
 | Updates | More → Check for updates… asks GitHub for the latest release, shows its notes, and installs it in one click (Gazou closes, the setup runs and reopens Gazou). It also checks quietly once a day; turn that off on the same page. |
 | Other | Info panel with camera data, fullscreen with auto-hiding toolbar, slideshow (F5), light and dark themes, keyboard shortcut sheet (?). |
 

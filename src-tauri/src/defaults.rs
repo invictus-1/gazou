@@ -5,7 +5,6 @@
 //! reports the current state and opens that Settings page.
 
 use serde::Serialize;
-use std::process::Command;
 use winreg::enums::HKEY_CURRENT_USER;
 use winreg::RegKey;
 
@@ -71,10 +70,27 @@ pub fn default_status() -> DefaultStatus {
     DefaultStatus { registered, types }
 }
 
+#[link(name = "shell32")]
+extern "system" {
+    fn ShellExecuteW(hwnd: *mut core::ffi::c_void, op: *const u16, file: *const u16, params: *const u16, dir: *const u16, show: i32) -> isize;
+}
+
+/// Opens a URI (like ms-settings:) the way Windows does when you click a link.
+/// (Passing it to explorer.exe opens a File Explorer window on some Windows builds.)
+fn shell_open(uri: &str) -> bool {
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (op, file) = (wide("open"), wide(uri));
+    // SW_SHOWNORMAL = 1; values above 32 mean success.
+    unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1) > 32 }
+}
+
 /// Opens Settings → Default apps, on Gazou's own page when it is registered.
 #[tauri::command]
 pub fn open_default_apps() -> Result<(), String> {
-    let registered = default_status().registered;
-    let uri = if registered { "ms-settings:defaultapps?registeredAppUser=Gazou" } else { "ms-settings:defaultapps" };
-    Command::new("explorer.exe").arg(uri).spawn().map(|_| ()).map_err(|e| format!("Couldn't open Settings: {e}"))
+    let page = default_status().registered && shell_open("ms-settings:defaultapps?registeredAppUser=Gazou");
+    if page || shell_open("ms-settings:defaultapps") {
+        Ok(())
+    } else {
+        Err("Couldn't open Windows Settings. Open Settings → Apps → Default apps yourself.".into())
+    }
 }

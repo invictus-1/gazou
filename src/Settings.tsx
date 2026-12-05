@@ -57,7 +57,7 @@ function DefaultViewer() {
           <Icon name={all ? 'check' : 'image'} />
           <div>
             <strong>{!status ? 'Checking…' : all ? 'Gazou opens all your images' : none ? "Gazou isn't your default viewer" : 'Gazou opens some image types'}</strong>
-            <span>{all ? 'Double-click any image to open it here.' : 'Windows asks you to confirm this in its own Settings.'}</span>
+            <span>{all ? 'Double-click any image to open it here.' : 'Windows only lets you change this in its own Settings.'}</span>
           </div>
         </div>
         {status && (
@@ -79,8 +79,8 @@ function DefaultViewer() {
             <div><Button variant="primary" icon="external" onClick={open}>Make Gazou the default…</Button></div>
             <p className="app-set-note">
               {opened
-                ? <>In the Settings window, choose <b>Set default</b> at the top (or pick Gazou for each type). This page updates when you come back.</>
-                : <>Opens Windows Settings → Default apps on Gazou's page.</>}
+                ? <>In Windows Settings, click each file type that doesn't say Gazou (.png, .gif…) and choose <b>Gazou</b>. If there's a <b>Set default</b> button at the top, that does them all at once. This page updates when you come back.</>
+                : <>Opens Windows Settings → Default apps on Gazou's page, where you pick Gazou for each file type. Or right-click an image → <b>Open with</b> → <b>Choose another app</b> → Gazou → <b>Always</b>.</>}
             </p>
           </>
         )}

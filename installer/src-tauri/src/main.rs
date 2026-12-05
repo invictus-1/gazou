@@ -37,6 +37,16 @@ const DETACHED_PROCESS: u32 = 0x0000_0008;
 #[link(name = "shell32")]
 extern "system" {
     fn SHChangeNotify(event: i32, flags: u32, a: *const core::ffi::c_void, b: *const core::ffi::c_void);
+    fn ShellExecuteW(hwnd: *mut core::ffi::c_void, op: *const u16, file: *const u16, params: *const u16, dir: *const u16, show: i32) -> isize;
+}
+
+/// Opens a URI (like ms-settings:) the way Windows does when you click a link.
+/// (Passing it to explorer.exe opens a File Explorer window on some Windows builds.)
+fn shell_open(uri: &str) -> bool {
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (op, file) = (wide("open"), wide(uri));
+    // SW_SHOWNORMAL = 1; values above 32 mean success.
+    unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), 1) > 32 }
 }
 /// Tells Explorer that file associations changed, so icons and "Open with" refresh.
 fn notify_shell() {
@@ -336,11 +346,11 @@ fn launch() -> Result<(), String> {
 /// Opens Gazou's page in Settings → Default apps, where it can be made the default viewer.
 #[tauri::command]
 fn open_default_apps() -> Result<(), String> {
-    Command::new("explorer.exe")
-        .arg("ms-settings:defaultapps?registeredAppUser=Gazou")
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    if shell_open("ms-settings:defaultapps?registeredAppUser=Gazou") || shell_open("ms-settings:defaultapps") {
+        Ok(())
+    } else {
+        Err("Couldn't open Windows Settings.".into())
+    }
 }
 
 #[tauri::command]

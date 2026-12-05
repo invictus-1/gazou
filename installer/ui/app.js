@@ -226,7 +226,7 @@ $('btnLaunch').addEventListener('click', async () => {
 });
 $('btnDefault').addEventListener('click', async () => {
   await invoke('open_default_apps').catch(() => {});
-  $('defaultHint').innerHTML = 'Settings is open. Choose <b>Set default</b> at the top, then come back and open Gazou.';
+  $('defaultHint').innerHTML = `In Settings, click each file type (.jpg, .png…) and choose <b>Gazou</b>. If there's a <b>Set default</b> button at the top, that does them all at once.`;
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !busy) quit();
