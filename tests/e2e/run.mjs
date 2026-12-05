@@ -148,7 +148,7 @@ try {
       const dims = await ev("(() => { const i = [...document.querySelectorAll('.gz-stage img.app-img')].pop(); return i ? i.naturalWidth + 'x' + i.naturalHeight : ''; })()");
       check('shows HEIC upright', dims === '1200x1600', dims);
     } else {
-      check('explains the missing HEIC codec', !!shown, await toast());
+      check('explains the missing HEIC codec', !!shown, `${await toast()} | ${await ev("document.querySelector('.gz-stage-error')?.textContent ?? ''")}`);
     }
   }
 
@@ -190,7 +190,7 @@ try {
   // Saving keeps the photo's EXIF (camera, GPS) with the orientation reset.
   await key('Escape'); await wait(200);
   await key('s', ['ctrl']);
-  check('saves the marked-up JPEG', /Saved 01-photo/.test(await until(toast)), await toast());
+  check('saves the marked-up JPEG', !!(await until(async () => /Saved 01-photo/.test(await toast()), 8000)), await toast());
   const saved = fs.readFileSync(path.join(dir, '01-photo.jpg'));
   check('the saved JPEG keeps its photo information', saved.includes(Buffer.from('TestCam')) && (saved.includes(Buffer.from([0x25, 0x88])) || saved.includes(Buffer.from([0x88, 0x25]))));
 

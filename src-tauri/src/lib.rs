@@ -444,14 +444,15 @@ fn raw_preview(path: &Path) -> Result<Vec<u8>, String> {
 
 /// Explains a codec Windows doesn't have.
 fn codec_error(ext: &str, e: String) -> String {
+    if is_heif(ext) {
+        // Often the HEIF extension is there but not HEVC, and decoding fails with some other error.
+        let why = if e == "missing" { String::new() } else { format!(" (Windows said: {e})") };
+        return format!("To show HEIC photos, Windows needs the HEIF Image Extensions and HEVC Video Extensions from the Microsoft Store.{why}");
+    }
     if e != "missing" {
         return format!("Can't open this file. {e}");
     }
-    if is_heif(ext) {
-        "To show HEIC photos, Windows needs the HEIF Image Extensions and HEVC Video Extensions from the Microsoft Store.".into()
-    } else {
-        "This RAW file has no preview Gazou can show. Windows' Raw Image Extension (Microsoft Store) can open it.".into()
-    }
+    "This RAW file has no preview Gazou can show. Windows' Raw Image Extension (Microsoft Store) can open it.".into()
 }
 
 /// Opens the Microsoft Store page for a codec Windows is missing.
@@ -715,11 +716,16 @@ fn restore_from_trash(path: String) -> Result<(), String> {
     require_image(Path::new(&path))?;
     #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
     {
+        // Compare full, real paths: Gazou may have been given a short (8.3) or differently cased
+        // path, while the Recycle Bin records the long one.
         let target = PathBuf::from(&path);
+        let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().to_lowercase();
+        let name = target.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let folder = real(target.parent().unwrap_or(Path::new("")));
         let items = trash::os_limited::list().map_err(|e| e.to_string())?;
         let item = items
             .into_iter()
-            .filter(|i| i.original_parent.join(&i.name) == target)
+            .filter(|i| i.name.to_string_lossy().to_lowercase() == name && real(&i.original_parent) == folder)
             .max_by_key(|i| i.time_deleted)
             .ok_or("Couldn't find it in the Recycle Bin.")?;
         trash::os_limited::restore_all([item]).map_err(|e| format!("{e:?}"))?;
