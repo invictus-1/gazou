@@ -1,14 +1,121 @@
+<div align="center">
+
+<img src="src-tauri/icons/128x128@2x.png" width="112" alt="Gazou icon" />
+
 # Gazou
 
-**Download:** the latest `Gazou-Setup-x.y.z.exe` from [Releases](https://github.com/invictus-1/gazou/releases/latest).
+**A fast, free image viewer for Windows. The Windows Photo Viewer replacement you've been missing.**
 
-A fast, quiet image viewer for Windows. Open an image and the whole folder is ready: ← and → always work, every image fits the window, and rotation saves itself (losslessly for JPEG) with an Undo.
+Double-click a photo and it's there, fitted to the window. Press → and the next one is already loaded.<br/>
+No ads, no account, no cloud, no waiting.
 
-Built with [Tauri 2](https://tauri.app) (Rust) and React. Design rules, tokens and components live in the Gazou Design System artifact; `src/styles/tokens.css` and `src/styles/components.css` are copied from it.
+[![Download for Windows](https://img.shields.io/github/v/release/invictus-1/gazou?label=Download%20for%20Windows&style=for-the-badge&color=ff8a3d)](https://github.com/invictus-1/gazou/releases/latest)
 
-## Run it
+![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0c0d0f?style=flat-square)
+![Installer about 13 MB](https://img.shields.io/badge/installer-~13%20MB-0c0d0f?style=flat-square)
+![No admin needed](https://img.shields.io/badge/no%20admin-needed-0c0d0f?style=flat-square)
+[![MIT license](https://img.shields.io/github/license/invictus-1/gazou?style=flat-square&color=0c0d0f)](LICENSE)
 
-Requirements: Rust (stable, MSVC), Node 20+, the Visual Studio C++ build tools, and WebView2 (built into Windows 11).
+<img src="docs/screenshots/viewer.jpg" alt="Gazou showing a landscape photo, with the folder's other images in a filmstrip along the bottom" width="900" />
+
+</div>
+
+## Why Gazou
+
+- ⚡ **Instant.** Built in Rust. The images either side of the current one are decoded ahead, so ← → never waits.
+- 🖼️ **Every image fits.** Big or small, each photo is fitted to the window. Double-click for 100%, scroll to zoom toward the cursor.
+- ⌨️ **The arrow keys always work.** No focus traps, no "click the image first". ← and → move through the folder, sorted the way you'd sort it (`img2` before `img10`).
+- 🔄 **Rotations save themselves.** Press R and it's done. JPEGs are rotated losslessly (only the EXIF orientation changes). Undo is one key away.
+- ✂️ **Quick fixes built in.** Crop, flip, brightness, contrast, saturation and warmth, previewed live. Nothing is saved until you say so.
+- 🪶 **Small and private.** One ~13 MB installer, no admin rights, no telemetry. The only network call is the optional update check to GitHub.
+- 🔁 **Updates itself.** One click installs the newest release from this page and reopens Gazou.
+
+## A closer look
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/edit.jpg" alt="Edit panel with a crop box and brightness, contrast, saturation and warmth sliders" /></td>
+    <td width="50%"><img src="docs/screenshots/info.jpg" alt="Info panel showing size, dimensions, camera, lens and exposure" /></td>
+  </tr>
+  <tr>
+    <td><b>Crop and adjust.</b> Free or fixed ratios (1:1, 4:3, 16:9), live sliders, Save or Save as. Leaving with unsaved edits asks first.</td>
+    <td><b>Know your photo.</b> Size, dimensions, camera, lens, aperture, shutter, ISO and when it was taken.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/light-theme.jpg" alt="Gazou in its light theme" /></td>
+    <td><img src="docs/screenshots/settings.jpg" alt="Settings with default viewer status, theme and how Gazou opens" /></td>
+  </tr>
+  <tr>
+    <td><b>Light or dark.</b> Or match Windows automatically.</td>
+    <td><b>Settings that matter.</b> See which image types open in Gazou, choose how it opens (as you left it, maximized or fullscreen), mouse wheel behaviour and more.</td>
+  </tr>
+</table>
+
+<div align="center">
+<img src="docs/screenshots/shortcuts.jpg" alt="Keyboard shortcut sheet" width="640" /><br/>
+<sub>Everything has a key. Press <kbd>?</kbd> in the app to see them all.</sub>
+</div>
+
+## Install
+
+1. Download **`Gazou-Setup-x.y.z.exe`** from [the latest release](https://github.com/invictus-1/gazou/releases/latest).
+2. Run it. It installs for your user only, into `%LOCALAPPDATA%\Programs\Gazou`, with no admin prompt.
+3. On the last screen, click **Make it my default viewer** so a double-click opens Gazou. You can do this later in **Gazou → Settings**.
+
+<div align="center">
+<img src="docs/screenshots/setup.jpg" alt="Gazou Setup: welcome, installing and done screens" width="900" />
+</div>
+
+Gazou appears in the Start menu, in **Open with**, and in **Settings → Apps**, where you can uninstall it like any other app.
+
+> Windows SmartScreen may warn about a new, unsigned app. Click **More info → Run anyway**. The installer is built from this repository by GitHub Actions; see [`.github/workflows/release.yml`](.github/workflows/release.yml).
+
+## Keyboard
+
+| | |
+| --- | --- |
+| <kbd>←</kbd> <kbd>→</kbd> | Previous / next image (<kbd>Home</kbd> <kbd>End</kbd> for first / last) |
+| <kbd>+</kbd> <kbd>−</kbd> or wheel | Zoom (<kbd>0</kbd> fit, <kbd>1</kbd> actual size) |
+| <kbd>R</kbd> / <kbd>Shift</kbd>+<kbd>R</kbd> | Rotate right / left, saved automatically |
+| <kbd>H</kbd> <kbd>V</kbd> | Flip horizontal / vertical |
+| <kbd>E</kbd> <kbd>C</kbd> <kbd>I</kbd> | Edit panel, crop, info panel |
+| <kbd>Ctrl</kbd>+<kbd>S</kbd> | Save (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> Save as) |
+| <kbd>Ctrl</kbd>+<kbd>Z</kbd> | Undo, including rotations and deletes |
+| <kbd>Delete</kbd> | Move to Recycle Bin, with Undo |
+| <kbd>F</kbd> / <kbd>F11</kbd> | Fullscreen, with auto-hiding toolbar |
+| <kbd>F5</kbd> | Slideshow (<kbd>Space</kbd> pauses) |
+| <kbd>T</kbd> | Show or hide the filmstrip |
+| <kbd>Ctrl</kbd>+<kbd>,</kbd> | Settings |
+
+## Everything it does
+
+| | |
+| --- | --- |
+| **Formats** | JPEG, PNG, GIF (animated), WebP, AVIF, BMP, TIFF, ICO and SVG. HEIC and camera RAW files are listed in the folder but can't be shown yet. |
+| **Viewing** | Fit to window (up or down), 100%, wheel zoom toward the cursor, drag to pan, double-click toggles fit / 100%. Neighbours are decoded ahead. |
+| **Folder** | Natural sort, filmstrip with cached thumbnails (uses the photo's embedded EXIF thumbnail when it can). |
+| **Rotate** | JPEG: only the EXIF orientation changes, pixels untouched. PNG, WebP, BMP, TIFF: rotated and re-encoded losslessly. Several presses become one write. Can be turned off in Settings. |
+| **Edit** | Flip, crop (free, original, 1:1, 4:3, 16:9), brightness, contrast, saturation, warmth. Never auto-saved. |
+| **Files** | Delete to Recycle Bin with Undo, Shift+Delete for permanent, copy image, copy path, show in folder, open with, set as desktop background. |
+| **Window** | Opens maximized the first time, then the way you left it: same size and place, maximized or fullscreen. Or always maximized, or always fullscreen. |
+| **Settings** | Default viewer status and a shortcut to Windows' Default apps, theme (dark, light, match Windows), how Gazou opens, filmstrip, enlarge small images, mouse wheel (zoom or next/previous), slideshow speed, auto-save rotations, ask before deleting, automatic update checks. |
+| **Updates** | More → Check for updates… shows the newest release's notes and installs it in one click. It also checks quietly once a day; you can turn that off. |
+
+Not yet: HEIC and camera RAW display. Rotating GIF, SVG, AVIF and ICO is on screen only.
+
+## Privacy
+
+Gazou never uploads your images or anything about them. It makes one kind of network request: asking GitHub for the latest release (once a day, or when you click **Check for updates**). Turn that off in Settings and Gazou works completely offline. Settings, window size and the thumbnail cache stay on your PC.
+
+---
+
+## For developers
+
+Gazou is built with [Tauri 2](https://tauri.app) (Rust) and React + TypeScript. Design rules, tokens and components live in the Gazou Design System; `src/styles/tokens.css` and `src/styles/components.css` are copied from it.
+
+### Run it
+
+You need Rust (stable, MSVC), Node 20+, the Visual Studio C++ build tools, and WebView2 (built into Windows 11).
 
 ```powershell
 npm install
@@ -21,51 +128,37 @@ Open a specific image in dev mode:
 npm run tauri dev -- -- "C:\path\to\photo.jpg"
 ```
 
-## Build the installer
+### Build the installer
 
 ```powershell
 npm run setup
 ```
 
-This builds Gazou, then **Gazou Setup** (`installer/`), an animated installer that carries Gazou inside it, and copies it to `Gazou Setup.exe` in the project folder. Setup installs for the current user (no admin) into `%LOCALAPPDATA%\Programs\Gazou`, adds Start menu and (optionally) desktop shortcuts, registers Gazou for JPEG, PNG, GIF, WebP, AVIF, BMP, ICO, TIFF and SVG, and lists it in **Settings → Apps** with an uninstaller (the same exe, run with `--uninstall`). Its last screen has a button that opens **Settings → Default apps** on Gazou's page, where you pick Gazou for each file type (some Windows versions also show a **Set default** button that does them all).
+This builds Gazou, then **Gazou Setup** (`installer/`), an animated installer that carries Gazou inside it, and copies it to `Gazou Setup.exe` in the project folder. Setup installs for the current user into `%LOCALAPPDATA%\Programs\Gazou`, adds Start menu and (optionally) desktop shortcuts, registers Gazou for its image types, and adds an uninstaller to **Settings → Apps** (the same exe, run with `--uninstall`).
 
-To preview the setup screens in a browser without installing anything, serve the `installer` folder and open `preview/` (it fakes the backend; add `?mode=uninstall`, `?mode=update`, `?installed=0.0.9` or `?fail=in_use` to see the other states).
+To preview the setup screens in a browser without installing anything, serve the `installer` folder and open `preview/`. It fakes the backend: add `?mode=uninstall`, `?mode=update`, `?installed=0.0.9`, `?fail=in_use` or `?v=1.2.3` to see the other states.
 
-`npm run tauri build` still produces the plain NSIS installer in `src-tauri\target\release\bundle\nsis\`, if you ever want it.
-
-## What it does
-
-| | |
-| --- | --- |
-| Viewing | Fit to window (up or down), 100%, wheel zoom toward the cursor, drag to pan, double-click toggles fit / 100%. Neighbours are decoded ahead so ← → are instant. |
-| Folder | Natural sort (`img2` before `img10`), filmstrip with cached thumbnails (uses the photo's embedded EXIF thumbnail when it can). |
-| Rotate | R / Shift+R. JPEG: only the EXIF orientation changes, pixels untouched. PNG, WebP, BMP, TIFF: rotated and re-encoded losslessly. Saved after a short pause, so several presses are one write. Undo in the toast or Ctrl+Z. |
-| Edit | Flip, crop (free, original, 1:1, 4:3, 16:9), brightness, contrast, saturation, warmth. Never auto-saved: Save (Ctrl+S) or Save as (Ctrl+Shift+S). Leaving with unsaved edits asks first. |
-| Files | Delete to Recycle Bin with Undo, Shift+Delete for permanent, copy image, copy path, show in folder, open with, set as desktop background. |
-| Settings | More → Settings (Ctrl+,), or Settings on the start screen. Default viewer: shows which image types open in Gazou and takes you to Gazou's page in Windows' Default apps to change it. Also theme (dark, light, match Windows), filmstrip, enlarge small images, mouse wheel (zoom or next/previous), slideshow speed, auto-save rotations, ask before deleting, automatic update checks. |
-| Updates | More → Check for updates… asks GitHub for the latest release, shows its notes, and installs it in one click (Gazou closes, the setup runs and reopens Gazou). It also checks quietly once a day; turn that off on the same page. |
-| Other | Info panel with camera data, fullscreen with auto-hiding toolbar, slideshow (F5), light and dark themes, keyboard shortcut sheet (?). |
-
-Not yet: HEIC and camera RAW files are listed but show a "can't be shown yet" message; rotating GIF, SVG, AVIF and ICO is on screen only.
-
-## Release an update
+### Release an update
 
 ```powershell
 npm run release -- 0.2.0
 ```
 
-This sets the version in every file that has one, commits, tags `v0.2.0` and pushes. GitHub Actions (`.github/workflows/release.yml`) then builds Gazou Setup on Windows and publishes it as release `v0.2.0` with the file `Gazou-Setup-0.2.0.exe`. The release notes are generated from the commits; edit them on GitHub if you like, since Gazou shows them on its update page. Installed copies see the update the next time they check.
+This sets the version in every file that has one, commits, tags `v0.2.0` and pushes. GitHub Actions then builds Gazou Setup on Windows and publishes it as release `v0.2.0` with `Gazou-Setup-0.2.0.exe` attached. The release notes are generated from the commits; edit them on GitHub if you like, since Gazou shows them on its update page.
 
-## Layout
+### Layout
 
 - `src-tauri/src/lib.rs`: folder listing, thumbnails, rotation, saving, Recycle Bin, clipboard, Explorer and wallpaper commands
 - `src-tauri/src/orient.rs`: lossless JPEG rotation through the EXIF Orientation tag (with tests: `cargo test` in `src-tauri`)
-- `src/App.tsx`: app state, keyboard map, menus, dialogs
-- `src/Stage.tsx`: fit, zoom and pan; `src/Crop.tsx`: crop box; `src/Filmstrip.tsx`: thumbnails
+- `src-tauri/src/winstate.rs`: remembers the window's size, place, maximized and fullscreen state
 - `src-tauri/src/update.rs`: update check, download and hand-off to the setup (`src/Updates.tsx` is its page)
+- `src-tauri/src/defaults.rs`: default viewer status and the Default apps shortcut
+- `src/App.tsx`: app state, keyboard map, menus, dialogs; `src/Settings.tsx`: the Settings page
+- `src/Stage.tsx`: fit, zoom and pan; `src/Crop.tsx`: crop box; `src/Filmstrip.tsx`: thumbnails
 - `src/edit.ts`: the edit maths, shared by the on-screen preview and the saved file
 - `src/ui/`: the design system's components in TypeScript
 - `installer/src-tauri/src/main.rs`: Gazou Setup (copy, file-type registration, shortcuts, uninstall); `installer/ui/`: its animated screens
+- `docs/screenshots/`: the pictures in this README, taken from the real app with generated sample landscapes
 
 ## License
 

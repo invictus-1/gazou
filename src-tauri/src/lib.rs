@@ -12,6 +12,7 @@ use tauri::{ipc::Request, AppHandle, Manager};
 
 mod defaults;
 mod update;
+mod winstate;
 
 /// Everything Gazou lists in a folder. The webview draws most of these itself;
 /// TIFF is converted once to PNG; HEIC and RAW are listed but not yet decoded.
@@ -493,7 +494,21 @@ fn set_wallpaper(path: String) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            if let Some(win) = app.get_webview_window("main") {
+                winstate::restore(&win);
+            }
+            Ok(())
+        })
+        .on_window_event(|win, event| match event {
+            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => winstate::track(win),
+            tauri::WindowEvent::Destroyed => winstate::save(win.app_handle()),
+            _ => {}
+        })
         .invoke_handler(tauri::generate_handler![
+            winstate::show_main,
+            winstate::window_mode,
+            winstate::set_window_mode,
             defaults::default_status,
             defaults::open_default_apps,
             update::check_update,
@@ -516,6 +531,12 @@ pub fn run() {
             open_with,
             set_wallpaper
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Gazou");
+        .build(tauri::generate_context!())
+        .expect("error while running Gazou")
+        .run(|app, event| {
+            // Covers app.exit() too (the updater), which closes without a Destroyed event first.
+            if let tauri::RunEvent::Exit = event {
+                winstate::save(app);
+            }
+        });
 }

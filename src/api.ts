@@ -42,7 +42,13 @@ export const api = {
   openRepoPage: (url: string) => invoke<void>('open_repo_page', { url }),
   defaultStatus: () => invoke<DefaultStatus>('default_status'),
   openDefaultApps: () => invoke<void>('open_default_apps'),
+  /** Shows the window as it should open (remembered, maximized or fullscreen). True if fullscreen. */
+  showMain: () => invoke<boolean>('show_main'),
+  windowMode: () => invoke<WindowMode>('window_mode'),
+  setWindowMode: (mode: WindowMode) => invoke<void>('set_window_mode', { mode }),
 };
+
+export type WindowMode = 'last' | 'maximized' | 'fullscreen';
 
 export type DefaultStatus = {
   /** Gazou Setup registered Gazou with Windows (so it can be picked in Default apps). */

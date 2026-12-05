@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getVersion } from '@tauri-apps/api/app';
-import { api, DefaultStatus, errText } from './api';
+import { api, DefaultStatus, errText, WindowMode } from './api';
 import { Prefs } from './prefs';
 import { autoUpdateOn, setAutoUpdate } from './Updates';
 import { Button, Dialog, Icon, SegmentedControl } from './ui';
@@ -99,7 +99,12 @@ export function SettingsDialog(p: {
 }) {
   const [version, setVersion] = useState('');
   const [auto, setAuto] = useState(autoUpdateOn);
-  useEffect(() => { getVersion().then(setVersion).catch(() => {}); }, []);
+  const [winMode, setWinMode] = useState<WindowMode | null>(null);
+  useEffect(() => {
+    getVersion().then(setVersion).catch(() => {});
+    api.windowMode().then(setWinMode).catch(() => {});
+  }, []);
+  const changeWinMode = (m: WindowMode) => { setWinMode(m); api.setWindowMode(m).catch(() => {}); };
   const set = <K extends keyof Prefs>(k: K) => (v: Prefs[K]) => p.onPrefs({ ...p.prefs, [k]: v });
 
   return (
@@ -113,6 +118,14 @@ export function SettingsDialog(p: {
             <SegmentedControl<Theme> label="Theme" value={p.theme} onChange={p.onTheme}
               options={[{ value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }, { value: 'system', label: 'Match Windows' }]} />
           </Row>
+          {winMode && (
+            <Row label="Open Gazou" desc={winMode === 'last'
+              ? 'The way you left it: same size and place, maximized or fullscreen. The first time, maximized.'
+              : winMode === 'maximized' ? 'Always maximized, whatever you did last time.' : 'Always fullscreen. Esc leaves it.'}>
+              <SegmentedControl<WindowMode> label="Open Gazou" value={winMode} onChange={changeWinMode}
+                options={[{ value: 'last', label: 'As I left it' }, { value: 'maximized', label: 'Maximized' }, { value: 'fullscreen', label: 'Fullscreen' }]} />
+            </Row>
+          )}
           <Row label="Filmstrip" desc="Thumbnails of the folder along the bottom. T shows or hides it.">
             <Switch label="Filmstrip" checked={p.film} onChange={p.onFilm} />
           </Row>

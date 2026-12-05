@@ -141,7 +141,7 @@ export default function App() {
 
   useEffect(() => {
     const win = getCurrentWindow();
-    api.launchPath().then((p) => (p ? openPath(p) : undefined)).finally(() => { setLoading(false); win.show(); win.setFocus(); });
+    api.launchPath().then((p) => (p ? openPath(p) : undefined)).finally(() => { setLoading(false); api.showMain().then(setFullscreen).catch(() => { win.show(); win.setFocus(); }); });
     const un = getCurrentWebview().onDragDropEvent((e) => {
       const t = e.payload.type;
       if (t === 'enter' || t === 'over') setDragOver(true);
