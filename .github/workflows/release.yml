@@ -94,7 +94,9 @@ jobs:
           if (Test-Path $key) { throw "The uninstall entry is still there" }
           for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
           if (Test-Path $dir) {
-            "Left in the folder:"; Get-ChildItem $dir -Force -Recurse | ForEach-Object { "  $($_.FullName) $($_.Length)" }
+            "Left in the folder:"; Get-ChildItem $dir -Force -Recurse | ForEach-Object { "  $($_.FullName) $($_.Length) $($_.Attributes)" }
+            "rmdir says:"; cmd /c "rmdir /s /q `"$dir`" 2>&1"
+            if (-not (Test-Path $dir)) { "rmdir removed it now" }
             "Running:"; Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'gazou|cmd|ping|uninstall' } | ForEach-Object { "  $($_.ProcessId) $($_.Name) $($_.CommandLine)" }
             try { Remove-Item $dir -Recurse -Force -ErrorAction Stop; "PowerShell could remove it" } catch { "PowerShell couldn't remove it either: $_" }
             throw "The install folder is still there"
