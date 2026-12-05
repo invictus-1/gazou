@@ -61,7 +61,9 @@ try {
   const page = list?.find((t) => t.type === 'page' && t.url.includes('tauri.localhost'));
   if (!page) {
     const pages = (list ?? []).map((t) => `${t.type} ${t.url}`).join('; ');
-    throw new Error(`Gazou did not start (no DevTools page). Exit: ${appExit}. Pages: ${pages || 'none'}. Output: ${appLog.slice(-800) || 'none'}`);
+    let procs = '';
+    try { procs = execFileSync('tasklist', ['/fo', 'csv', '/nh'], { encoding: 'utf8' }).split(/\r?\n/).filter((l) => /gazou|webview|werfault/i.test(l)).join(' | '); } catch { /* none */ }
+    throw new Error(`Gazou did not start (no DevTools page). Exit: ${appExit}. Pages: ${pages || 'none'}. Processes: ${procs || 'none'}. Output: ${appLog.slice(-800) || 'none'}`);
   }
   ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((r, j) => { ws.addEventListener('open', r); ws.addEventListener('error', j); });

@@ -55,6 +55,18 @@ jobs:
       - name: Build Gazou and Gazou Setup
         run: npm run setup
 
+      - name: WebView2 runtime (Gazou's display engine; Windows Server images may not have it)
+        shell: pwsh
+        run: |
+          $keys = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+                  "HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          $v = $keys | ForEach-Object { (Get-ItemProperty $_ -ErrorAction SilentlyContinue).pv } | Where-Object { $_ -and $_ -ne "0.0.0.0" } | Select-Object -First 1
+          if ($v) { "WebView2 $v is installed"; exit 0 }
+          "Installing WebView2"
+          Invoke-WebRequest "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile "$env:RUNNER_TEMP\wv2.exe"
+          Start-Process "$env:RUNNER_TEMP\wv2.exe" -ArgumentList "/silent", "/install" -Wait
+          $keys | ForEach-Object { (Get-ItemProperty $_ -ErrorAction SilentlyContinue).pv }
+
       - name: End-to-end tests of the release build
         env:
           GAZOU_E2E_CLIPBOARD: "1"
