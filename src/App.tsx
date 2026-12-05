@@ -664,6 +664,9 @@ export default function App() {
           {loading ? <div className="gz-stage" /> : !current ? (
             <div className="app-empty-wrap">
               <EmptyState onOpen={pickFile} over={dragOver} recent={recent} onOpenRecent={openPath} />
+              <div className="app-empty-foot">
+                <Button variant="ghost" icon="download" onClick={() => setDialog({ kind: 'updates' })}>Check for updates</Button>
+              </div>
             </div>
           ) : (
             <Stage src={stageSrc} error={viewError} zoom={zoom} onZoom={setZoom} turns={turnsShown} adjust={edits.adj}

@@ -78,3 +78,7 @@ body { user-select: none; -webkit-user-select: none; cursor: default; }
 @keyframes app-spin { to { transform: rotate(360deg); } }
 .app-update-auto { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-muted); cursor: pointer; }
 .app-update-auto input { accent-color: var(--accent); margin: 0; }
+.app-empty-wrap { position: relative; }
+.app-empty-foot { position: absolute; left: 0; right: 0; bottom: 32px; display: flex; justify-content: center; }
+.app-empty-foot .gz-btn { color: var(--ink-muted); }
+.app-empty-foot .gz-btn:hover { color: var(--ink); }
