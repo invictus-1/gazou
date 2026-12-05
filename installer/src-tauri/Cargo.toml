@@ -1,6 +1,6 @@
 [package]
 name = "gazou-setup"
-version = "0.2.0"
+version = "0.5.0"
 description = "Installs and removes Gazou"
 edition = "2021"
 license = "MIT"
