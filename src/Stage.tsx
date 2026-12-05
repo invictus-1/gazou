@@ -66,6 +66,7 @@ export function Stage(p: Props) {
     im.src = p.src;
     const done = () => {
       if (wanted.current !== p.src) return;
+      performance.mark('gz-shown');
       const s = { src: p.src!, w: im.naturalWidth || 800, h: im.naturalHeight || 600, el: im };
       setShown(s);
       setOffset({ x: 0, y: 0 });

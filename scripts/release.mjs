@@ -36,8 +36,10 @@ json('src-tauri/tauri.conf.json');
 json('installer/src-tauri/tauri.conf.json');
 cargo('src-tauri/Cargo.toml');
 cargo('installer/src-tauri/Cargo.toml');
-// keep package-lock.json's own version in step
+// keep the lock files' own versions in step (CI builds with --locked, which refuses a stale one)
 run(`npm install --package-lock-only --ignore-scripts --no-audit --no-fund`);
+run('cargo update --workspace --manifest-path src-tauri/Cargo.toml');
+run('cargo update --workspace --manifest-path installer/src-tauri/Cargo.toml');
 
 run('git add -A');
 run(`git commit -m "Release v${version}"`);

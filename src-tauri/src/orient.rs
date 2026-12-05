@@ -93,7 +93,8 @@ fn find_orientation(file: &[u8], tiff_start: usize, tiff_len: usize) -> Option<(
         if t.u16(e)? == 0x0112 {
             let typ = t.u16(e + 2)?;
             let n = t.u32(e + 4)?;
-            if typ != 3 || n != 1 {
+            // The value itself must be inside the segment too: callers read and write it.
+            if typ != 3 || n != 1 || t.u16(e + 8).is_none() {
                 return None;
             }
             return Some((tiff_start + e + 8, le));
@@ -171,6 +172,11 @@ fn locate(file: &[u8]) -> Option<Loc> {
             break; // start of scan: no more metadata
         }
         let len = u16::from_be_bytes([file[pos + 2], file[pos + 3]]) as usize;
+        // A segment that is shorter than its own length field, or runs past the end of the file,
+        // means the file is damaged: don't touch it.
+        if len < 2 || pos + 2 + len > file.len() {
+            return None;
+        }
         let body = pos + 4;
         if marker == 0xE0 {
             insert_at = pos + 2 + len; // after JFIF APP0
@@ -211,6 +217,13 @@ pub fn rotate(file: &[u8], quarter_turns_cw: i32) -> Option<Outcome> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn damaged_segment_lengths_are_refused() {
+        // APP0 claims 65535 bytes in a 6-byte file: used to panic when rotating.
+        assert!(rotate(&[0xFF, 0xD8, 0xFF, 0xE0, 0xFF, 0xFF], 1).is_none());
+        assert!(rotate(&[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x01, 0xFF, 0xD9], 1).is_none());
+    }
 
     #[test]
     fn four_turns_is_identity() {

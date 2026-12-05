@@ -7,8 +7,16 @@ import { api, canView, Entry } from './api';
 const cache = new Map<string, string>();
 const queue: Array<{ key: string; path: string; done: (u: string | null) => void }> = [];
 let active = 0;
+// Held back until the first image is on screen, so making thumbnails doesn't slow it down.
+let held = true;
+export function releaseThumbs() {
+  if (!held) return;
+  held = false;
+  pump();
+}
+setTimeout(releaseThumbs, 2000); // in case nothing is ever shown
 function pump() {
-  while (active < 3 && queue.length) {
+  while (!held && active < 3 && queue.length) {
     const job = queue.pop()!;
     active++;
     api.thumbnail(job.path)

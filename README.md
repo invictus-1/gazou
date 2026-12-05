@@ -22,13 +22,14 @@ No ads, no account, no cloud, no waiting.
 
 ## Why Gazou
 
-- ⚡ **Instant.** Built in Rust. The images either side of the current one are decoded ahead, so ← → never waits.
+- ⚡ **Instant.** Built in Rust, with images read straight from disk by the display engine. A double-clicked photo is on screen in about a fifth of a second, and the images either side are decoded ahead, so ← → never waits.
 - 🖼️ **Every image fits.** Big or small, each photo is fitted to the window. Double-click for 100%, scroll to zoom toward the cursor.
 - ⌨️ **The arrow keys always work.** No focus traps, no "click the image first". ← and → move through the folder, sorted the way you'd sort it (`img2` before `img10`).
 - 🔄 **Rotations save themselves.** Press R and it's done. JPEGs are rotated losslessly (only the EXIF orientation changes). Undo is one key away.
 - ✂️ **Quick fixes built in.** Crop, flip, brightness, contrast, saturation and warmth, previewed live. Nothing is saved until you say so.
+- 🎨 **Eight looks.** Dark, light, Midnight, True black (for OLED screens), Forest, Plum, Paper and Rose, or simply match Windows.
 - 🪶 **Small and private.** One ~13 MB installer, no admin rights, no telemetry. The only network call is the optional update check to GitHub.
-- 🔁 **Updates itself.** One click installs the newest release from this page and reopens Gazou.
+- 🔁 **Updates itself, safely.** One click installs the newest release from this page and reopens Gazou. Every update is signed, and Gazou checks the signature before it runs anything.
 
 ## A closer look
 
@@ -42,11 +43,11 @@ No ads, no account, no cloud, no waiting.
     <td><b>Know your photo.</b> Size, dimensions, camera, lens, aperture, shutter, ISO and when it was taken.</td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/light-theme.jpg" alt="Gazou in its light theme" /></td>
-    <td><img src="docs/screenshots/settings.jpg" alt="Settings with default viewer status, theme and how Gazou opens" /></td>
+    <td><img src="docs/screenshots/themes.jpg" alt="Gazou in four of its themes: Midnight, Forest, Plum and Paper" /></td>
+    <td><img src="docs/screenshots/settings.jpg" alt="Settings with default viewer status, the theme picker and how Gazou opens" /></td>
   </tr>
   <tr>
-    <td><b>Light or dark.</b> Or match Windows automatically.</td>
+    <td><b>Make it yours.</b> Eight themes, from True black for OLED screens to warm Paper, or follow Windows' light and dark.</td>
     <td><b>Settings that matter.</b> See which image types open in Gazou, choose how it opens (as you left it, maximized or fullscreen), mouse wheel behaviour and more.</td>
   </tr>
 </table>
@@ -92,16 +93,17 @@ Gazou appears in the Start menu, in **Open with**, and in **Settings → Apps**,
 | | |
 | --- | --- |
 | **Formats** | JPEG, PNG, GIF (animated), WebP, AVIF, BMP, TIFF, ICO and SVG. HEIC and camera RAW files are listed in the folder but can't be shown yet. |
-| **Viewing** | Fit to window (up or down), 100%, wheel zoom toward the cursor, drag to pan, double-click toggles fit / 100%. Neighbours are decoded ahead. |
+| **Viewing** | Fit to window (up or down), 100%, wheel zoom toward the cursor, drag to pan, double-click toggles fit / 100%. Neighbours are decoded ahead, one at a time once the current image is up. |
+| **Speed** | Files on local drives are read directly by WebView2 instead of passing through the app, the launch image starts loading before the interface has, and thumbnails wait until the photo you opened is showing. |
 | **Folder** | Natural sort, filmstrip with cached thumbnails (uses the photo's embedded EXIF thumbnail when it can). |
 | **Rotate** | JPEG: only the EXIF orientation changes, pixels untouched. PNG, WebP, BMP, TIFF: rotated and re-encoded losslessly. Several presses become one write. Can be turned off in Settings. |
 | **Edit** | Flip, crop (free, original, 1:1, 4:3, 16:9), brightness, contrast, saturation, warmth. Never auto-saved. |
 | **Files** | Delete to Recycle Bin with Undo, Shift+Delete for permanent, copy image, copy path, show in folder, open with, set as desktop background. |
 | **Window** | Opens maximized the first time, then the way you left it: same size and place, maximized or fullscreen. Or always maximized, or always fullscreen. |
-| **Settings** | Default viewer status and a shortcut to Windows' Default apps, theme (dark, light, match Windows), how Gazou opens, filmstrip, enlarge small images, mouse wheel (zoom or next/previous), slideshow speed, auto-save rotations, ask before deleting, automatic update checks. |
+| **Settings** | Default viewer status and a shortcut to Windows' Default apps, theme (eight themes, or match Windows), how Gazou opens, filmstrip, enlarge small images, mouse wheel (zoom or next/previous), slideshow speed, auto-save rotations, ask before deleting, automatic update checks. |
 | **Updates** | More → Check for updates… shows the newest release's notes and installs it in one click. It also checks quietly once a day; you can turn that off. |
 
-Not yet: HEIC and camera RAW display. Rotating GIF, SVG, AVIF and ICO is on screen only.
+Not yet: HEIC and camera RAW display. Rotating GIF, animated PNG/WebP, SVG, AVIF and ICO is on screen only.
 
 ## Privacy
 
@@ -144,16 +146,20 @@ To preview the setup screens in a browser without installing anything, serve the
 npm run release -- 0.2.0
 ```
 
-This sets the version in every file that has one, commits, tags `v0.2.0` and pushes. GitHub Actions then builds Gazou Setup on Windows and publishes it as release `v0.2.0` with `Gazou-Setup-0.2.0.exe` attached. The release notes are generated from the commits; edit them on GitHub if you like, since Gazou shows them on its update page.
+This sets the version in every file that has one, commits, tags `v0.2.0` and pushes. GitHub Actions then builds Gazou Setup on Windows, signs it, and publishes it as release `v0.2.0` with `Gazou-Setup-0.2.0.exe` and its signature `Gazou-Setup-0.2.0.exe.sig` attached.
+
+Updates are signed with a minisign key made by `tauri signer generate`. Its public half is `src-tauri/update-key.pub`, built into Gazou; the private half and its password are the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Gazou won't install an update whose signature doesn't match, so keep a backup of the private key: without it, installed copies can't be updated in place. The release notes are generated from the commits; edit them on GitHub if you like, since Gazou shows them on its update page.
 
 ### Layout
 
 - `src-tauri/src/lib.rs`: folder listing, thumbnails, rotation, saving, Recycle Bin, clipboard, Explorer and wallpaper commands
 - `src-tauri/src/orient.rs`: lossless JPEG rotation through the EXIF Orientation tag (with tests: `cargo test` in `src-tauri`)
+- `src-tauri/src/folderhost.rs`: serves local drives to the webview directly, and keeps the webview on Gazou's own pages
 - `src-tauri/src/winstate.rs`: remembers the window's size, place, maximized and fullscreen state
-- `src-tauri/src/update.rs`: update check, download and hand-off to the setup (`src/Updates.tsx` is its page)
+- `src-tauri/src/update.rs`: update check, download, signature check and hand-off to the setup (`src/Updates.tsx` is its page)
 - `src-tauri/src/defaults.rs`: default viewer status and the Default apps shortcut
-- `src/App.tsx`: app state, keyboard map, menus, dialogs; `src/Settings.tsx`: the Settings page
+- `src/App.tsx`: app state, keyboard map, menus, dialogs; `src/Settings.tsx`: the Settings page; `src/styles/themes.css`: the themes
+- `public/early.js`: starts loading the launch image before the app's code has loaded
 - `src/Stage.tsx`: fit, zoom and pan; `src/Crop.tsx`: crop box; `src/Filmstrip.tsx`: thumbnails
 - `src/edit.ts`: the edit maths, shared by the on-screen preview and the saved file
 - `src/ui/`: the design system's components in TypeScript

@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "tauri": "tauri",
-    "setup": "tauri build --no-bundle && cd installer && node ../node_modules/@tauri-apps/cli/tauri.js build --no-bundle && copy /Y ..\\src-tauri\\target\\release\\gazou-setup.exe \"..\\Gazou Setup.exe\"",
+    "setup": "tauri build --no-bundle -- --locked && cd installer && node ../node_modules/@tauri-apps/cli/tauri.js build --no-bundle -- --locked && copy /Y ..\\src-tauri\\target\\release\\gazou-setup.exe \"..\\Gazou Setup.exe\"",
     "release": "node scripts/release.mjs"
   },
   "dependencies": {

@@ -4,14 +4,14 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import {
-  api, baseName, canEdit, canRotateOnDisk, canView, dirName, Entry, errText, ext, fileUrl, formatBytes, formatDate, Info,
+  api, baseName, serveFolder, canEdit, canRotateOnDisk, canView, dirName, Entry, errText, ext, fileUrl, Folder, formatBytes, formatDate, Info,
 } from './api';
 import { Adjust, Edits, encode, hasGeometry, isDirty, NO_EDITS, Rect, renderGeometry, saveableExt } from './edit';
 import { Stage, Shown, MIN_ZOOM, MAX_ZOOM } from './Stage';
-import { Filmstrip } from './Filmstrip';
+import { Filmstrip, releaseThumbs } from './Filmstrip';
 import { CropOverlay, centredRect } from './Crop';
 import { UpdatesDialog, useAutoUpdateCheck } from './Updates';
-import { SettingsDialog, Theme } from './Settings';
+import { isLightTheme, isTheme, SettingsDialog, Theme } from './Settings';
 import { loadPrefs, Prefs, savePrefs } from './prefs';
 import {
   Button, ContextMenu, Dialog, EmptyState, FileTitle, Icon, IconButton, Kbd, MenuItem, MetaList, Panel, PanelSection,
@@ -25,7 +25,7 @@ type DialogState =
   | { kind: 'shortcuts' }
   | { kind: 'updates' }
   | { kind: 'settings' }
-  | { kind: 'trash' };
+  | { kind: 'trash'; path: string };
 type Ratio = 'free' | 'original' | '1:1' | '4:3' | '16:9';
 
 const OPEN_EXTENSIONS = ['jpg', 'jpeg', 'jfif', 'png', 'gif', 'webp', 'avif', 'bmp', 'ico', 'svg', 'tif', 'tiff', 'heic'];
@@ -59,10 +59,15 @@ export default function App() {
   const [folder, setFolder] = useState('');
   const [loading, setLoading] = useState(true);
   const current: Entry | undefined = files[index];
+  const curKey = current ? `${current.path}|${current.modified}` : '';
+  const filesRef = useRef(files);
+  filesRef.current = files;
 
   const [zoom, setZoom] = useState<number | null>(null);
   const [scale, setScale] = useState(1);
-  const [baseSrc, setBaseSrc] = useState<string | null>(null);
+  // The current image's URL, with the file (path and version) it belongs to: for a moment after
+  // moving to another image it is still the previous one's.
+  const [base, setBase] = useState<{ key: string; url: string } | null>(null);
   const [viewError, setViewError] = useState<string | null>(null);
   const original = useRef<Shown | null>(null);
   const [originalReady, setOriginalReady] = useState(0);
@@ -82,7 +87,7 @@ export default function App() {
   const [panel, setPanel] = useState<'edit' | 'info' | null>(null);
   const [info, setInfo] = useState<Info | null>(null);
   const [film, setFilm] = useState<boolean>(() => ls.get('filmstrip', true));
-  const [theme, setTheme] = useState<Theme>(() => ls.get('theme', 'dark'));
+  const [theme, setTheme] = useState<Theme>(() => { const t = ls.get<unknown>('theme', 'dark'); return isTheme(t) ? t : 'dark'; });
   const [systemLight, setSystemLight] = useState(() => matchMedia('(prefers-color-scheme: light)').matches);
   const shownTheme = theme === 'system' ? (systemLight ? 'light' : 'dark') : theme;
   const [prefs, setPrefsState] = useState<Prefs>(loadPrefs);
@@ -121,18 +126,27 @@ export default function App() {
   }));
 
   /* ---------- opening ---------- */
-  const openPath = useCallback(async (p: string) => {
+  // Writes a rotation that is still waiting for its short delay (set further down).
+  const flushRotation = useRef<() => Promise<void> | void>(() => {});
+  // guard (further down) asks before unsaved edits are dropped; for handlers made once at mount.
+  const guardRef = useRef<(then: () => void) => void>((then) => then());
+  const openFolder = useCallback(async (listing: Promise<Folder | null>) => {
     try {
-      const f = await api.listFolder(p);
+      const f = await listing;
+      if (!f) return;
       if (!f.files.length) { say('No images in that folder.', 'danger'); return; }
+      flushRotation.current();
+      serveFolder(f);
       setFiles(f.files); setIndex(f.index); setFolder(f.folder);
-      setZoom(null); setEdits(NO_EDITS); setCropMode(false);
+      setZoom(null); setEdits(NO_EDITS); setCropMode(false); setMenu(null);
+      history.current = { undo: [], redo: [], lastKey: '', lastAt: 0 };
       const r = [f.folder, ...ls.get<string[]>('recent', []).filter((x) => x.toLowerCase() !== f.folder.toLowerCase())].slice(0, 5);
       ls.set('recent', r); setRecent(r);
     } catch (e) {
       say(errText(e), 'danger');
     }
   }, [say]);
+  const openPath = useCallback((p: string) => openFolder(api.listFolder(p)), [openFolder]);
 
   const pickFile = useCallback(async () => {
     const p = await openDialog({ multiple: false, directory: false, filters: [{ name: 'Images', extensions: OPEN_EXTENSIONS }] });
@@ -141,11 +155,14 @@ export default function App() {
 
   useEffect(() => {
     const win = getCurrentWindow();
-    api.launchPath().then((p) => (p ? openPath(p) : undefined)).finally(() => { setLoading(false); api.showMain().then(setFullscreen).catch(() => { win.show(); win.setFocus(); }); });
+    performance.mark('gz-mounted');
+    // public/early.js has usually listed the launch folder (and started loading its image) already.
+    const early = (window as { __gazouEarly?: { folder: Promise<Folder | null> } }).__gazouEarly;
+    openFolder(early ? early.folder : api.launchPath().then((p) => (p ? api.listFolder(p) : null))).finally(() => { setLoading(false); performance.mark('gz-listed'); api.showMain().then(setFullscreen).catch(() => { win.show(); win.setFocus(); }); });
     const un = getCurrentWebview().onDragDropEvent((e) => {
       const t = e.payload.type;
       if (t === 'enter' || t === 'over') setDragOver(true);
-      else if (t === 'drop') { setDragOver(false); if (e.payload.paths[0]) openPath(e.payload.paths[0]); }
+      else if (t === 'drop') { setDragOver(false); const p = e.payload.paths[0]; if (p) guardRef.current(() => openPath(p)); }
       else setDragOver(false);
     });
     return () => { un.then((f) => f()); };
@@ -168,31 +185,49 @@ export default function App() {
     let live = true;
     original.current = null;
     setWorking(null);
-    if (!current) { setBaseSrc(null); setViewError(null); return; }
-    if (!canView(current.path)) { setBaseSrc(null); setViewError(`${ext(current.path).toUpperCase()} files can't be shown yet.`); return; }
+    if (!current) { setBase(null); setViewError(null); return; }
+    if (!canView(current.path)) { setBase(null); setViewError(`${ext(current.path).toUpperCase()} files can't be shown yet.`); return; }
     setViewError(null);
+    const key = curKey;
     if (['tif', 'tiff'].includes(ext(current.path))) {
-      api.viewable(current.path).then((p) => live && setBaseSrc(`${convertFileSrc(p)}?v=${current.modified}`), (e) => live && setViewError(errText(e)));
-    } else setBaseSrc(fileUrl(current.path, current.modified));
+      api.viewable(current.path).then((p) => live && setBase({ key, url: `${convertFileSrc(p)}?v=${current.modified}` }), (e) => live && setViewError(errText(e)));
+    } else setBase({ key, url: fileUrl(current.path, current.modified) });
     return () => { live = false; };
   }, [current?.path, current?.modified]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Decode the neighbours ahead of time so ← and → are instant.
+  // Decode the neighbours ahead of time so ← and → are instant, but only once the current image
+  // is on screen (or has failed), so they never compete with it.
+  const baseSrc = base?.url ?? null;
+  const baseFresh = !!base && base.key === curKey;
+  const [settledSrc, setSettledSrc] = useState<string | null>(null);
+  const settled = !current || !!viewError || (baseFresh && settledSrc === baseSrc);
+  useEffect(() => { if (settled && baseSrc) releaseThumbs(); }, [settled, baseSrc]);
   const prefetched = useRef<HTMLImageElement[]>([]);
   useEffect(() => {
+    if (!settled) return;
+    let stop = false;
     const ims: HTMLImageElement[] = [];
-    for (const d of [1, -1, 2]) {
-      const f = files[index + d];
-      if (!f || !canView(f.path) || ['tif', 'tiff'].includes(ext(f.path))) continue;
-      const im = new Image();
-      im.decoding = 'async';
-      im.crossOrigin = 'anonymous';
-      im.src = fileUrl(f.path, f.modified);
-      im.decode().catch(() => {});
-      ims.push(im);
-    }
     prefetched.current = ims;
-  }, [files, index]);
+    // One at a time, so they don't slow each other down: next, previous, the one after. Then
+    // touch "next" again: big photos can overflow the decoded-image cache, and the least recently
+    // used one goes first, so this keeps the likeliest next image.
+    (async () => {
+      for (const d of [1, -1, 2]) {
+        const f = files[index + d];
+        if (stop) return;
+        if (!f || !canView(f.path) || ['tif', 'tiff'].includes(ext(f.path))) continue;
+        const im = new Image();
+        im.decoding = 'async';
+        im.crossOrigin = 'anonymous';
+        im.src = fileUrl(f.path, f.modified);
+        ims.push(im);
+        await im.decode().catch(() => {});
+      }
+      if (!stop && ims.length > 1) await ims[0].decode().catch(() => {});
+    })();
+    // Stop fetching the ones not loaded yet (a finished one is left alone: it may be the next image).
+    return () => { stop = true; for (const im of ims) if (!im.complete) im.src = ''; };
+  }, [files, index, settled]);
 
   /* ---------- working image for pending rotate/flip/crop ---------- */
   const geomKey = `${edits.turns}|${edits.flipH}|${edits.flipV}|${cropMode ? '' : JSON.stringify(edits.crop)}`;
@@ -212,11 +247,14 @@ export default function App() {
 
   const stageSrc = working ?? baseSrc;
   /** False for files that can't be displayed (HEIC, damaged): image actions are off. */
-  const showing = !!baseSrc && !viewError;
+  const showing = baseFresh && !viewError;
   const showingRef = useRef(showing);
   showingRef.current = showing;
 
   const onShown = useCallback((s: Shown | null) => {
+    setSettledSrc(baseSrc);
+    const early = (window as { __gazouEarly?: { image: unknown } }).__gazouEarly;
+    if (early) early.image = null; // the launch image is on screen: its preload can go
     if (s && s.src === baseSrc) {
       original.current = s;
       setOriginalReady((n) => n + 1);
@@ -245,8 +283,8 @@ export default function App() {
     if (dirty && current) setDialog({ kind: 'unsaved', name: current.name, then });
     else then();
   }, [dirty, current]);
+  guardRef.current = guard;
 
-  const flushRotation = useRef<() => void>(() => {});
   const goTo = useCallback((i: number) => {
     if (!files.length) return;
     const n = Math.max(0, Math.min(files.length - 1, i));
@@ -258,16 +296,22 @@ export default function App() {
   }, [files.length, index, guard, resetEdits]);
 
   /* ---------- rotation ---------- */
+  // Image URLs carry the file's modified time, so a changed file must get a new one even where the
+  // file system keeps times coarsely (FAT32: 2 s) and the save landed in the same tick.
+  const newVersion = <T extends { modified: number }>(p: string, saved: T): T => {
+    const was = filesRef.current.find((f) => f.path === p)?.modified ?? 0;
+    return saved.modified > was ? saved : { ...saved, modified: was + 1 };
+  };
   const commitRotation = useCallback(async (p: string, turns: number) => {
     const t = ((turns % 4) + 4) % 4;
     if (!t) { setVisualTurns((v) => (v?.path === p ? null : v)); return; }
     try {
-      const saved = await api.rotateFile(p, t);
+      const saved = newVersion(p, await api.rotateFile(p, t));
       setFiles((fs) => fs.map((f) => (f.path === p ? { ...f, modified: saved.modified, size: saved.size } : f)));
       setVisualTurns((v) => (v?.path === p ? { ...v, awaiting: saved.modified } : v));
       say(saved.lossless ? 'Rotated and saved' : 'Rotated and saved (re-encoded at high quality)', 'success', 'check', async () => {
         try {
-          const back = await api.rotateFile(p, 4 - t);
+          const back = newVersion(p, await api.rotateFile(p, 4 - t));
           setFiles((fs) => fs.map((f) => (f.path === p ? { ...f, modified: back.modified, size: back.size } : f)));
         } catch (e) { say(errText(e), 'danger'); }
       });
@@ -280,7 +324,7 @@ export default function App() {
   flushRotation.current = () => {
     if (rotateTimer.current && visualTurns && visualTurns.awaiting == null) {
       clearTimeout(rotateTimer.current); rotateTimer.current = undefined;
-      commitRotation(visualTurns.path, visualTurns.turns);
+      return commitRotation(visualTurns.path, visualTurns.turns);
     }
   };
 
@@ -361,7 +405,7 @@ export default function App() {
     setSaving(true);
     try {
       const bytes = await encode(o.el, cropMode ? { ...edits, crop: cropRect } : edits, toExt);
-      const saved = await api.saveImage(to, bytes);
+      const saved = newVersion(to, await api.saveImage(to, bytes));
       if (!target || to.toLowerCase() === current.path.toLowerCase()) {
         setFiles((fs) => fs.map((f) => (f.path === current.path ? { ...f, modified: saved.modified, size: saved.size } : f)));
         resetEdits();
@@ -406,19 +450,17 @@ export default function App() {
     resetEdits(); setZoom(null);
   }, [resetEdits]);
 
-  const del = useCallback(async () => {
-    if (!current) return;
-    const p = current.path, name = current.name;
+  const del = useCallback(async (p: string) => {
     try {
       await api.deleteToTrash(p);
       removeFromList(p);
       say('Moved to Recycle Bin', 'neutral', 'trash', async () => {
-        try { await api.restoreFromTrash(p); await openPath(p); } catch (e) { say(errText(e), 'danger'); }
+        try { await api.restoreFromTrash(p); guardRef.current(() => openPath(p)); } catch (e) { say(errText(e), 'danger'); }
       });
-    } catch (e) { say(`Can't delete ${name}. ${errText(e)}`, 'danger'); }
-  }, [current, removeFromList, openPath, say]);
+    } catch (e) { say(`Can't delete ${baseName(p)}. ${errText(e)}`, 'danger'); }
+  }, [removeFromList, openPath, say]);
 
-  const askDelete = () => { if (!current) return; if (prefs.confirmDelete) setDialog({ kind: 'trash' }); else del(); };
+  const askDelete = () => { if (!current) return; if (prefs.confirmDelete) setDialog({ kind: 'trash', path: current.path }); else del(current.path); };
 
   const delPermanently = useCallback(async (p: string) => {
     try { await api.deletePermanently(p); removeFromList(p); say(`Deleted ${baseName(p)}`, 'neutral', 'trash'); }
@@ -452,11 +494,23 @@ export default function App() {
     clearTimeout(idleTimer.current);
     idleTimer.current = window.setTimeout(() => setIdle(true), 1500);
   };
+  // A slideshow wraps around. Its edit keys are off (startSlideshow drops edits), and a rotation
+  // still waiting to be written is written before moving on.
+  const slideStep = useRef<(d: 1 | -1) => void>(() => {});
+  slideStep.current = (d) => {
+    const n = files.length;
+    if (n < 2) return;
+    // Edited from the toolbar meanwhile: wait rather than drop the edits.
+    if (dirty || cropMode) { setSlideshow((s) => s && { paused: true }); return; }
+    flushRotation.current();
+    setIndex((i) => (i + d + n) % n); setZoom(null); resetEdits(); setMenu(null);
+  };
+  const slideHeld = !slideshow || slideshow.paused || !!dialog || !!menu;
   useEffect(() => {
-    if (!slideshow || slideshow.paused || files.length < 2) return;
-    const t = window.setInterval(() => setIndex((i) => (i + 1) % files.length), prefs.slideshowSeconds * 1000);
+    if (slideHeld || files.length < 2) return;
+    const t = window.setInterval(() => slideStep.current(1), prefs.slideshowSeconds * 1000);
     return () => clearInterval(t);
-  }, [slideshow, files.length, prefs.slideshowSeconds]);
+  }, [slideHeld, files.length, prefs.slideshowSeconds]);
   const startSlideshow = () => { if (!files.length) return; guard(() => { resetEdits(); setSlideshow({ paused: false }); toggleFullscreen(true); }); };
   const stopSlideshow = () => { setSlideshow(null); toggleFullscreen(false); };
 
@@ -486,7 +540,7 @@ export default function App() {
     '-',
     { icon: 'play', label: 'Slideshow', shortcut: 'F5', run: startSlideshow, disabled: files.length < 2 },
     { icon: 'film', label: film ? 'Hide filmstrip' : 'Show filmstrip', shortcut: 'T', run: () => setFilm((f) => !f) },
-    { icon: 'brightness', label: shownTheme === 'dark' ? 'Light theme' : 'Dark theme', run: () => setTheme(shownTheme === 'dark' ? 'light' : 'dark') },
+    { icon: 'brightness', label: isLightTheme(shownTheme) ? 'Dark theme' : 'Light theme', run: () => setTheme(isLightTheme(shownTheme) ? 'dark' : 'light') },
     { icon: 'settings', label: 'Settings', shortcut: 'Ctrl+,', run: () => setDialog({ kind: 'settings' }) },
     { icon: 'keyboard', label: 'Keyboard shortcuts', shortcut: '?', run: () => setDialog({ kind: 'shortcuts' }) },
     { icon: 'download', label: 'Check for updates…', run: () => setDialog({ kind: 'updates' }) },
@@ -521,8 +575,13 @@ export default function App() {
       if (k === 'Enter') applyCrop(); else { setCropMode(false); setZoom(null); }
     } else if (ctrl && k.toLowerCase() === 'o') guard(pickFile);
     else if (ctrl && k === ',') setDialog({ kind: 'settings' });
-    else if (!current) used = false;
-    else if (ctrl && shift && k.toLowerCase() === 's') saveAs();
+    else if (!current) {
+      if (ctrl && k.toLowerCase() === 'z' && lastUndo.current) { lastUndo.current(); setToast(null); }
+      else if (!ctrl && (k.toLowerCase() === 'f' || k === 'F11')) toggleFullscreen();
+      else if (k === 'Escape' && fullscreen) toggleFullscreen(false);
+      else if (k === '?') setDialog({ kind: 'shortcuts' });
+      else used = false;
+    } else if (ctrl && shift && k.toLowerCase() === 's') saveAs();
     else if (ctrl && k.toLowerCase() === 's') save();
     else if (ctrl && shift && k.toLowerCase() === 'c') copyPath();
     else if (ctrl && k.toLowerCase() === 'c') copyImage();
@@ -534,8 +593,9 @@ export default function App() {
       const h = history.current;
       if (h.redo.length) { h.undo.push(edits); setEdits(h.redo.pop()!); h.lastKey = ''; }
     } else if (ctrl) used = false;
-    else if (k === 'ArrowRight' || k === 'PageDown') { if (slideshow) setIndex((i) => (i + 1) % files.length); else goTo(index + 1); }
-    else if (k === 'ArrowLeft' || k === 'PageUp') { if (slideshow) setIndex((i) => (i - 1 + files.length) % files.length); else goTo(index - 1); }
+    else if (k === 'ArrowRight' || k === 'PageDown') { if (slideshow) slideStep.current(1); else goTo(index + 1); }
+    else if (k === 'ArrowLeft' || k === 'PageUp') { if (slideshow) slideStep.current(-1); else goTo(index - 1); }
+    else if (slideshow && ['r', 'h', 'v', 'c', 'e'].includes(k.toLowerCase())) { /* no editing during a slideshow */ }
     else if (k === 'Home') goTo(0);
     else if (k === 'End') goTo(files.length - 1);
     else if (k === '+' || k === '=') zoomBy(ZOOM_STEP);
@@ -573,7 +633,12 @@ export default function App() {
   dirtyRef.current = dirty;
   useEffect(() => {
     const w = getCurrentWindow();
-    const un = w.onCloseRequested((e) => {
+    const un = w.onCloseRequested(async (e) => {
+      if (rotateTimer.current) {
+        e.preventDefault();
+        try { await flushRotation.current(); } finally { w.destroy(); }
+        return;
+      }
       if (!dirtyRef.current) return;
       e.preventDefault();
       setDialog({ kind: 'unsaved', name: baseName(path), then: () => { dirtyRef.current = false; w.destroy(); } });
@@ -736,11 +801,11 @@ export default function App() {
         <SettingsDialog onClose={() => setDialog(null)} theme={theme} onTheme={setTheme} film={film} onFilm={setFilm}
           prefs={prefs} onPrefs={setPrefs} onCheckUpdates={() => setDialog({ kind: 'updates' })} />
       )}
-      {dialog?.kind === 'trash' && current && (
-        <Dialog title={`Move ${current.name} to the Recycle Bin?`} onCancel={() => setDialog(null)} actions={<>
+      {dialog?.kind === 'trash' && (
+        <Dialog title={`Move ${baseName(dialog.path)} to the Recycle Bin?`} onCancel={() => setDialog(null)} actions={<>
           <span className="gz-spacer" />
           <Button variant="ghost" onClick={() => setDialog(null)}>Cancel</Button>
-          <Button variant="primary" icon="trash" autoFocus onClick={() => { setDialog(null); del(); }}>Move to Recycle Bin</Button>
+          <Button variant="primary" icon="trash" autoFocus onClick={() => { const p = dialog.path; setDialog(null); del(p); }}>Move to Recycle Bin</Button>
         </>}>You can restore it from the Recycle Bin, or press Ctrl+Z right after.</Dialog>
       )}
       {dialog?.kind === 'shortcuts' && (

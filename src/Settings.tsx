@@ -6,7 +6,44 @@ import { Prefs } from './prefs';
 import { autoUpdateOn, setAutoUpdate } from './Updates';
 import { Button, Dialog, Icon, SegmentedControl } from './ui';
 
-export type Theme = 'dark' | 'light' | 'system';
+export type Theme = 'system' | 'dark' | 'light' | 'midnight' | 'oled' | 'forest' | 'plum' | 'paper' | 'rose';
+type Named = Exclude<Theme, 'system'>;
+
+/** Every colour theme, in picker order. Their colours are in styles/tokens.css and styles/themes.css. */
+export const THEMES: Array<{ value: Named; label: string; light?: boolean }> = [
+  { value: 'dark', label: 'Dark' },
+  { value: 'light', label: 'Light', light: true },
+  { value: 'midnight', label: 'Midnight' },
+  { value: 'oled', label: 'True black' },
+  { value: 'forest', label: 'Forest' },
+  { value: 'plum', label: 'Plum' },
+  { value: 'paper', label: 'Paper', light: true },
+  { value: 'rose', label: 'Rose', light: true },
+];
+export const isTheme = (t: unknown): t is Theme => t === 'system' || THEMES.some((x) => x.value === t);
+export const isLightTheme = (t: Named) => !!THEMES.find((x) => x.value === t)?.light;
+
+/** Swatches drawn in each theme's own colours: a toolbar, a photo and the accent. */
+function ThemePicker({ value, onChange }: { value: Theme; onChange: (t: Theme) => void }) {
+  const option = (v: Theme, label: string, swatch: React.ReactNode) => (
+    <button key={v} type="button" role="radio" aria-checked={value === v} className="app-theme" onClick={() => onChange(v)}>
+      {swatch}
+      <span className="app-theme-name">{value === v && <Icon name="check" />}{label}</span>
+    </button>
+  );
+  const swatch = (t: Named) => <span className="app-theme-swatch" data-theme={t}><span className="app-theme-photo" /></span>;
+  return (
+    <div className="app-themes" role="radiogroup" aria-label="Theme">
+      {option('system', 'Match Windows', (
+        <span className="app-theme-swatch app-theme-split" data-theme="dark">
+          <span className="app-theme-half" data-theme="light" />
+          <span className="app-theme-photo" />
+        </span>
+      ))}
+      {THEMES.map((t) => option(t.value, t.label, swatch(t.value)))}
+    </div>
+  );
+}
 
 function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
@@ -114,10 +151,10 @@ export function SettingsDialog(p: {
 
         <section className="app-set-section">
           <h3>Appearance</h3>
-          <Row label="Theme">
-            <SegmentedControl<Theme> label="Theme" value={p.theme} onChange={p.onTheme}
-              options={[{ value: 'dark', label: 'Dark' }, { value: 'light', label: 'Light' }, { value: 'system', label: 'Match Windows' }]} />
-          </Row>
+          <div className="app-set-block">
+            <div className="app-set-label">Theme</div>
+            <ThemePicker value={p.theme} onChange={p.onTheme} />
+          </div>
           {winMode && (
             <Row label="Open Gazou" desc={winMode === 'last'
               ? 'The way you left it: same size and place, maximized or fullscreen. The first time, maximized.'

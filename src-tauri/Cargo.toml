@@ -24,9 +24,15 @@ ureq = { version = "2", features = ["json"] }
 winreg = "0.52"
 trash = "5"
 arboard = { version = "3", default-features = false, features = ["image-data"] }
+# Checks the signature on downloaded updates (update.rs).
+minisign-verify = "0.2"
+base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem"] }
+# The same versions Tauri's webview (wry) uses, for WebView2's folder mapping (folderhost.rs).
+webview2-com = "0.39"
+windows-core = "0.62"
 
 [profile.release]
 opt-level = 3

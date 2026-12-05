@@ -357,10 +357,12 @@ fn open_default_apps() -> Result<(), String> {
 fn quit(app: AppHandle, state: State<AppState>) {
     if let Some(dir) = state.cleanup.lock().unwrap().take() {
         // Once this process has exited, remove the install folder and the uninstaller in it.
-        // Retries for up to ~30 s in case the exe is still locked. raw_arg: cmd has its own quoting rules.
-        let d = dir.display();
-        let script = format!("/c for /l %i in (1,1,15) do @(ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{d}\" 2>nul & if not exist \"{d}\" exit)");
+        // Retries for up to ~30 s in case the exe is still locked, and stops early if Gazou.exe
+        // reappears (a reinstall started). The path goes in through an environment variable: cmd
+        // expands %GAZOU_DIR% once and never re-expands a % inside the path itself.
+        let script = "/c for /l %i in (1,1,15) do @(ping -n 2 127.0.0.1 >nul & if exist \"%GAZOU_DIR%\\Gazou.exe\" exit & rmdir /s /q \"%GAZOU_DIR%\" 2>nul & if not exist \"%GAZOU_DIR%\" exit)";
         let _ = Command::new("cmd")
+            .env("GAZOU_DIR", &dir)
             .raw_arg(script)
             .current_dir(std::env::temp_dir())
             .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)

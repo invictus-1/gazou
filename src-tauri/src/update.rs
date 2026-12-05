@@ -4,6 +4,10 @@
 //! versions. `download_update` fetches that release's setup exe into a temp folder (only from
 //! this repo's release downloads), and `install_update` runs it with `--update`, which waits for
 //! Gazou to close, installs over it and reopens it.
+//!
+//! Every release's setup is signed in CI (a minisign signature, `<file>.sig`, made with the private
+//! key held in the repo's secrets), and Gazou runs a download only if that signature matches the
+//! public key built in here, so a file swapped on the release page is refused.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -17,6 +21,20 @@ use tauri::{AppHandle, Emitter};
 pub const REPO: &str = "invictus-1/gazou";
 const UA: &str = concat!("Gazou/", env!("CARGO_PKG_VERSION"));
 const DETACHED_PROCESS: u32 = 0x0000_0008;
+/// The public half of the update-signing key (made with `tauri signer generate`).
+const UPDATE_PUBLIC_KEY: &str = include_str!("../update-key.pub");
+
+/// Checks `data` against a signature file from `tauri signer sign` (base64 of a minisign
+/// signature) and the built-in public key.
+fn verify_signature(data: &[u8], sig_file: &str) -> Result<(), String> {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let text = |s: &str| b64.decode(s.trim()).ok().and_then(|b| String::from_utf8(b).ok());
+    let bad = || "This update's signature doesn't match, so it wasn't installed.".to_string();
+    let key = text(UPDATE_PUBLIC_KEY).and_then(|k| minisign_verify::PublicKey::decode(&k).ok()).ok_or_else(bad)?;
+    let sig = text(sig_file).and_then(|s| minisign_verify::Signature::decode(&s).ok()).ok_or_else(bad)?;
+    key.verify(data, &sig, false).map_err(|_| bad())
+}
 
 #[derive(Deserialize)]
 struct GhRelease {
@@ -125,9 +143,61 @@ pub async fn download_update(app: AppHandle, url: String, name: String) -> Resul
     tauri::async_runtime::spawn_blocking(move || download(&app, &url, &name)).await.map_err(|e| e.to_string())?
 }
 
+/// Is this exactly https://github.com/<REPO>/releases/download/<tag>/<file>? Parsed, not
+/// prefix-matched, so `..` segments or another host can't slip through.
+fn is_release_download(url: &str) -> bool {
+    let Ok(u) = tauri::Url::parse(url) else { return false };
+    let Some(segs) = u.path_segments() else { return false };
+    let segs: Vec<&str> = segs.collect();
+    let (owner, repo) = REPO.split_once('/').unwrap_or_default();
+    u.scheme() == "https"
+        && u.host_str() == Some("github.com")
+        && u.port().is_none()
+        && u.username().is_empty()
+        && segs.len() == 6
+        && segs[0] == owner
+        && segs[1] == repo
+        && segs[2] == "releases"
+        && segs[3] == "download"
+        && segs[4..].iter().all(|s| !s.is_empty() && *s != "." && *s != ".." && !s.contains("%2"))
+        && !url.contains("/../")
+}
+
+/// GitHub sends release downloads on to its file servers; follow only HTTPS hops to GitHub.
+fn is_github_file_host(url: &str) -> bool {
+    tauri::Url::parse(url).is_ok_and(|u| {
+        let host = u.host_str().unwrap_or("");
+        u.scheme() == "https" && (host == "github.com" || host.ends_with(".githubusercontent.com"))
+    })
+}
+
+/// GETs `url`, following up to five redirects, each of which must stay on GitHub over HTTPS.
+fn get_release_file(url: &str) -> Result<ureq::Response, String> {
+    let offline = || "Couldn't download the update. Check your internet connection.".to_string();
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(30))
+        .redirects(0)
+        .build();
+    let mut next = url.to_string();
+    for _ in 0..6 {
+        let resp = agent.get(&next).set("User-Agent", UA).call().map_err(|_| offline())?;
+        if !(300..400).contains(&resp.status()) {
+            return Ok(resp);
+        }
+        let to = resp.header("Location").ok_or_else(offline)?;
+        let to = tauri::Url::parse(&next).and_then(|base| base.join(to)).map_err(|_| offline())?.to_string();
+        if !is_github_file_host(&to) {
+            return Err("The update download was sent somewhere other than GitHub, so it was stopped.".into());
+        }
+        next = to;
+    }
+    Err(offline())
+}
+
 fn download(app: &AppHandle, url: &str, name: &str) -> Result<String, String> {
     // Only ever fetch this repo's release files.
-    if !url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) {
+    if !is_release_download(url) {
         return Err("That download isn't from Gazou's GitHub releases.".into());
     }
     let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c)).collect();
@@ -139,11 +209,7 @@ fn download(app: &AppHandle, url: &str, name: &str) -> Result<String, String> {
     let path = dir.join(&safe);
     let part = dir.join(format!("{safe}.part"));
 
-    let resp = agent()
-        .get(url)
-        .set("User-Agent", UA)
-        .call()
-        .map_err(|_| "Couldn't download the update. Check your internet connection.".to_string())?;
+    let resp = get_release_file(url)?;
     let total: u64 = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
     let mut reader = resp.into_reader();
     let mut file = fs::File::create(&part).map_err(|e| format!("Couldn't save the update: {e}"))?;
@@ -166,14 +232,37 @@ fn download(app: &AppHandle, url: &str, name: &str) -> Result<String, String> {
     drop(file);
     let _ = app.emit("update-progress", DownloadProgress { done, total: total.max(done) });
 
-    let ok = (total == 0 || done == total) && fs::read(&part).map(|b| b.starts_with(b"MZ")).unwrap_or(false);
-    if !ok {
+    let bytes = fs::read(&part).unwrap_or_default();
+    if !((total == 0 || done == total) && bytes.starts_with(b"MZ")) {
         let _ = fs::remove_file(&part);
         return Err("The download didn't finish properly. Try again.".into());
     }
+
+    // The signature sits next to the installer on the release page.
+    let sig_url = format!("{url}.sig");
+    let sig = is_release_download(&sig_url)
+        .then(|| get_release_file(&sig_url).ok())
+        .flatten()
+        .filter(|r| r.status() == 200)
+        .and_then(|r| r.into_string().ok());
+    let Some(sig) = sig else {
+        let _ = fs::remove_file(&part);
+        return Err("This update isn't signed, so it wasn't installed. You can download it from the release page instead.".into());
+    };
+    if let Err(e) = verify_signature(&bytes, &sig) {
+        let _ = fs::remove_file(&part);
+        return Err(e);
+    }
     let _ = fs::remove_file(&path);
     fs::rename(&part, &path).map_err(|e| format!("Couldn't save the update: {e}"))?;
+    fs::write(sig_path(&path), &sig).map_err(|e| format!("Couldn't save the update: {e}"))?;
     Ok(path.display().to_string())
+}
+
+fn sig_path(exe: &std::path::Path) -> PathBuf {
+    let mut s = exe.as_os_str().to_owned();
+    s.push(".sig");
+    PathBuf::from(s)
 }
 
 /// Starts the downloaded setup in update mode and closes Gazou so it can be replaced.
@@ -183,6 +272,9 @@ pub fn install_update(app: AppHandle, path: String) -> Result<(), String> {
     if p.parent() != Some(download_dir().as_path()) || !p.is_file() {
         return Err("The update file is missing. Download it again.".into());
     }
+    // Checked again just before it runs, in case the file changed since the download.
+    let sig = fs::read_to_string(sig_path(&p)).map_err(|_| "The update file is missing. Download it again.".to_string())?;
+    verify_signature(&fs::read(&p).map_err(|e| e.to_string())?, &sig)?;
     Command::new(&p)
         .arg("--update")
         .creation_flags(DETACHED_PROCESS)
@@ -206,6 +298,23 @@ pub fn open_repo_page(url: String) -> Result<(), String> {
 }
 
 #[cfg(test)]
+mod release_url_tests {
+    use super::*;
+    #[test]
+    fn only_this_repos_release_files() {
+        assert!(is_release_download("https://github.com/invictus-1/gazou/releases/download/v0.2.0/Gazou-Setup-0.2.0.exe"));
+        assert!(!is_release_download("https://github.com/invictus-1/gazou/releases/download/../../../../evil/x/releases/download/v1/a.exe"));
+        assert!(!is_release_download("https://github.com/invictus-1/gazou/releases/download/v1/%2e%2e/a.exe"));
+        assert!(!is_release_download("http://github.com/invictus-1/gazou/releases/download/v1/a.exe"));
+        assert!(!is_release_download("https://github.com.evil.io/invictus-1/gazou/releases/download/v1/a.exe"));
+        assert!(!is_release_download("https://github.com:8443/invictus-1/gazou/releases/download/v1/a.exe"));
+        assert!(is_github_file_host("https://release-assets.githubusercontent.com/x"));
+        assert!(!is_github_file_host("http://objects.githubusercontent.com/x"));
+        assert!(!is_github_file_host("https://githubusercontent.com.evil.io/x"));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::parse;
     #[test]
@@ -213,5 +322,20 @@ mod tests {
         assert!(parse("v0.2.0") > parse("0.1.9"));
         assert!(parse("1.0.0") > parse("0.99.99"));
         assert_eq!(parse("v0.1.0-beta"), parse("0.1.0"));
+    }
+}
+
+#[cfg(test)]
+mod signature_tests {
+    use super::verify_signature;
+    const DATA: &[u8] = include_bytes!("../tests-data/signature-test.txt");
+    const SIG: &str = include_str!("../tests-data/signature-test.txt.sig");
+    #[test]
+    fn accepts_only_what_the_release_key_signed() {
+        assert!(verify_signature(DATA, SIG).is_ok());
+        let mut changed = DATA.to_vec();
+        changed[0] ^= 1;
+        assert!(verify_signature(&changed, SIG).is_err());
+        assert!(verify_signature(DATA, "not a signature").is_err());
     }
 }

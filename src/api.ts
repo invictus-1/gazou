@@ -1,7 +1,8 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 
 export type Entry = { path: string; name: string; size: number; modified: number };
-export type Folder = { folder: string; files: Entry[]; index: number };
+/** `base`: where the webview can load this folder's files fastest (WebView2 folder mapping), if available. */
+export type Folder = { folder: string; files: Entry[]; index: number; base?: string | null };
 export type Info = { size: number; modified: number; created: number; exif: Array<[string, string]> };
 export type Saved = { size: number; modified: number; lossless: boolean };
 
@@ -18,7 +19,14 @@ export const canEdit = (p: string) => ['jpg', 'jpeg', 'jfif', 'jpe', 'png', 'web
 export const canRotateOnDisk = (p: string) => canEdit(p);
 
 /** URL for the webview, cache-busted by modified time so a rotated file reloads. */
-export const fileUrl = (path: string, version: number) => `${convertFileSrc(path)}?v=${version}`;
+// The open folder's fast address (see src-tauri/src/folderhost.rs). Other files use the asset protocol.
+let served: { dir: string; base: string } | null = null;
+// "C:\" and "C:" are the same folder (a drive root), so compare without trailing separators.
+const dirKey = (d: string) => d.replace(/[\\/]+$/, '').toLowerCase();
+export const serveFolder = (f: Folder) => { served = f.base ? { dir: dirKey(f.folder), base: f.base } : null; };
+// public/early.js builds the same URL for the launch image, so keep the two in step.
+export const fileUrl = (path: string, version: number) =>
+  (served && dirKey(dirName(path)) === served.dir ? served.base + encodeURIComponent(baseName(path)) : convertFileSrc(path)) + `?v=${version}`;
 
 export const api = {
   launchPath: () => invoke<string | null>('launch_path'),
