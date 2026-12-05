@@ -82,10 +82,15 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Silent install exited with $($p.ExitCode)" }
           if (-not (Test-Path "$dir\Gazou.exe")) { throw "Gazou.exe wasn't installed" }
           if (-not (Get-ItemProperty $key).QuietUninstallString) { throw "No quiet uninstall registered" }
+          # Wait for the uninstaller alone and let go of it, as winget does. (Start-Process -Wait would
+          # also wait for the clean-up it leaves behind, while keeping the uninstaller's exe in use.)
           $t = Get-Date
-          $p = Start-Process "$dir\Uninstall Gazou.exe" -ArgumentList "--uninstall", "--silent" -Wait -PassThru
+          $p = Start-Process "$dir\Uninstall Gazou.exe" -ArgumentList "--uninstall", "--silent" -PassThru
+          $p.WaitForExit()
+          $code = $p.ExitCode
+          $p.Dispose()
           "Uninstall took $([int]((Get-Date) - $t).TotalSeconds) s"
-          if ($p.ExitCode -ne 0) { throw "Silent uninstall exited with $($p.ExitCode)" }
+          if ($code -ne 0) { throw "Silent uninstall exited with $code" }
           if (Test-Path $key) { throw "The uninstall entry is still there" }
           for ($i = 0; $i -lt 30 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
           if (Test-Path $dir) {
