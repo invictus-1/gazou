@@ -369,10 +369,10 @@ fn quit(app: AppHandle, state: State<AppState>) {
 fn remove_folder_later(state: &AppState) {
     if let Some(dir) = state.cleanup.lock().unwrap().take() {
         // Once this process has exited, remove the install folder and the uninstaller in it.
-        // Retries for up to ~30 s in case the exe is still locked, and stops early if Gazou.exe
+        // Retries for up to ~60 s in case the exe is still locked, and stops early if Gazou.exe
         // reappears (a reinstall started). The path goes in through an environment variable: cmd
         // expands %GAZOU_DIR% once and never re-expands a % inside the path itself.
-        let script = "/c for /l %i in (1,1,15) do @(ping -n 2 127.0.0.1 >nul & if exist \"%GAZOU_DIR%\\Gazou.exe\" exit & rmdir /s /q \"%GAZOU_DIR%\" 2>nul & if not exist \"%GAZOU_DIR%\" exit)";
+        let script = "/c for /l %i in (1,1,60) do @(ping -n 2 127.0.0.1 >nul & if exist \"%GAZOU_DIR%\\Gazou.exe\" exit & rmdir /s /q \"%GAZOU_DIR%\" 2>nul & if not exist \"%GAZOU_DIR%\" exit)";
         let _ = Command::new("cmd")
             .env("GAZOU_DIR", &dir)
             .raw_arg(script)
@@ -414,7 +414,9 @@ fn main() {
                     if let Some(state) = handle.try_state::<AppState>() {
                         remove_folder_later(&state);
                     }
-                    handle.exit(if result.is_ok() { 0 } else { 1 });
+                    // Exit straight away: there is no window to close, and the folder clean-up
+                    // above can only remove this exe once the process has gone.
+                    std::process::exit(if result.is_ok() { 0 } else { 1 });
                 });
                 return Ok(());
             }
