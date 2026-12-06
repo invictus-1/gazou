@@ -206,7 +206,8 @@ try {
   check('the saved JPEG keeps its photo information', saved.includes(Buffer.from('TestCam')) && (saved.includes(Buffer.from([0x25, 0x88])) || saved.includes(Buffer.from([0x88, 0x25]))));
 
   // Export dialog works out a file size.
-  await key('e', ['ctrl']); await wait(300);
+  // The saved photo reloads first; Export opens once it's on screen again.
+  await until(async () => { if (await ev("!!document.querySelector('.app-export-estimate')")) return true; await key('e', ['ctrl']); await wait(400); return false; }, 8000);
   const estimate = await until(async () => /About \d/.test(await ev("document.querySelector('.app-export-estimate')?.textContent ?? ''")), 6000);
   check('Export shows the size of the copy', !!estimate, await ev("document.querySelector('.app-export-estimate')?.textContent ?? ''"));
   await key('Escape'); await wait(200);
