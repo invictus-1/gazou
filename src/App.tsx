@@ -178,6 +178,8 @@ export default function App() {
   const flushRotation = useRef<() => Promise<void> | void>(() => {});
   // guard (further down) asks before unsaved edits are dropped; for handlers made once at mount.
   const guardRef = useRef<(then: () => void) => void>((then) => then());
+  // The folder last opened, set as soon as it's opened (state only catches up on the next render).
+  const openedFolder = useRef('');
   const openFolder = useCallback(async (listing: Promise<Folder | null>) => {
     try {
       const f = await listing;
@@ -186,6 +188,7 @@ export default function App() {
       flushRotation.current();
       serveFolder(f);
       setAllFiles(f.files); setCurPath(f.files[f.index].path); setFolder(f.folder); setFilter('all');
+      openedFolder.current = f.folder;
       setZoom(null); setEdits(NO_EDITS); setCropMode(false); setMarkTool(null); setCompare(null); setMenu(null);
       history.current = { undo: [], redo: [], lastKey: '', lastAt: 0 };
       api.ratings(f.folder).then(setRatings, () => setRatings({}));
@@ -225,9 +228,26 @@ export default function App() {
   useEffect(() => {
     const win = getCurrentWindow();
     performance.mark('gz-mounted');
-    // public/early.js has usually listed the launch folder (and started loading its image) already.
-    const early = (window as { __gazouEarly?: { folder: Promise<Folder | null> } }).__gazouEarly;
-    openFolder(early ? early.folder : api.launchPath().then((p) => (p ? api.listFolder(p, sortRef.current) : null))).finally(() => { setLoading(false); performance.mark('gz-listed'); api.showMain().then(setFullscreen).catch(() => { win.show(); win.setFocus(); }); });
+    // public/early.js has started loading the launch image already, and is listing its folder.
+    // Show the image first, as a folder of one, then the whole folder once it's listed.
+    const early = (window as { __gazouEarly?: { folder: Promise<Folder | null>; entry?: Promise<Folder | null> } }).__gazouEarly;
+    const listing = early ? early.folder : api.launchPath().then((p) => (p ? api.listFolder(p, sortRef.current) : null));
+    const first = early?.entry ? early.entry.catch(() => null).then((f) => f ?? listing) : listing;
+    const show = () => { setLoading(false); performance.mark('gz-listed'); api.showMain().then(setFullscreen).catch(() => { win.show(); win.setFocus(); }); };
+    openFolder(first).finally(show);
+    first.then((one) => {
+      if (!one) return;
+      listing.then((all) => {
+        // Still on the launch folder (nothing else opened meanwhile): fill it in, staying on the image.
+        if (!all || all === one || !all.files.length || dirKey(all.folder) !== dirKey(one.folder) || dirKey(openedFolder.current) !== dirKey(all.folder)) return;
+        serveFolder(all);
+        setAllFiles(all.files);
+        setCurPath((p) => {
+          const name = baseName(p).toLowerCase();
+          return all.files.find((x) => x.name.toLowerCase() === name)?.path ?? p;
+        });
+      }, () => {});
+    }, () => {});
     const un = getCurrentWebview().onDragDropEvent((e) => {
       if (draggingOut.current) return; // our own drag passing over the window
       const t = e.payload.type;

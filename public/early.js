@@ -1,7 +1,8 @@
 // Runs before the app's own code has loaded (a plain script, so it isn't deferred like the
-// bundle): asks Gazou which image it was opened with, lists its folder and starts fetching and
-// decoding that image straight away. The app picks up the same folder listing and image, so a
-// double-clicked photo is on screen about 100 ms sooner.
+// bundle): asks Gazou which image it was opened with and starts fetching and decoding it straight
+// away, while the whole folder is listed alongside. The listing can take a while (in File
+// Explorer's order it waits on Explorer, which may be busy making thumbnails), so the photo
+// doesn't wait for it. The app picks up the same image, entry and listing.
 (function () {
   var core = window.__TAURI_INTERNALS__;
   if (!core) return;
@@ -15,10 +16,11 @@
   } catch (e) {
     sort = { by: 'windows', desc: false };
   }
+  early.entry = core.invoke('launch_entry');
   early.folder = core.invoke('launch_path').then(function (p) {
     return p ? core.invoke('list_folder', { path: p, sort: sort }) : null;
   });
-  early.folder.then(function (f) {
+  early.entry.then(function (f) {
     var e = f && f.files[f.index];
     if (!e || !viewable.test(e.path)) return;
     var im = new Image();

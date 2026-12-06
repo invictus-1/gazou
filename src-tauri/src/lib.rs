@@ -94,6 +94,26 @@ fn launch_path() -> Option<String> {
     Some(std::path::absolute(&p).unwrap_or(p).to_string_lossy().into_owned())
 }
 
+/// Just the image Gazou was launched with, as a one-file folder: enough to start showing it at
+/// once, while the whole folder is listed (which can wait on a busy File Explorer).
+#[tauri::command]
+fn launch_entry(app: AppHandle) -> Option<Folder> {
+    let p = PathBuf::from(launch_path()?);
+    if !is_image(&p) {
+        return None;
+    }
+    let meta = fs::metadata(&p).ok().filter(|m| m.is_file())?;
+    let folder = p.parent()?.to_string_lossy().into_owned();
+    let base = folderhost::base_for(&app, &folder);
+    let entry = Entry {
+        name: p.file_name()?.to_string_lossy().into_owned(),
+        path: p.to_string_lossy().into_owned(),
+        size: meta.len(),
+        modified: mtime_ms(&meta),
+    };
+    Some(Folder { folder, files: vec![entry], index: 0, base })
+}
+
 /// How the folder is ordered: "windows" (as File Explorer shows it), "name", "modified",
 /// "taken" (date taken, else modified), "size" or "type".
 #[derive(serde::Deserialize, Default, Clone)]
@@ -999,6 +1019,7 @@ pub fn run() {
             update::install_update,
             update::open_repo_page,
             launch_path,
+            launch_entry,
             list_folder,
             file_info,
             thumbnail,

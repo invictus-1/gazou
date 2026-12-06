@@ -109,6 +109,8 @@ try {
 
   await until(async () => (await imgSrc()).length > 0, 8000);
   check('opens the launch image from a mapped drive', (await imgSrc()).includes('gazou.example'), await imgSrc());
+  // The launch image shows first; the rest of the folder follows.
+  await until(async () => (await film()).split(',').length >= 3, 8000);
   check('lists the folder by name when no Explorer window shows it', (await film()).startsWith('01-photo.jpg,02-photo.jpg,03-photo.jpg'), await film());
 
   await ev("location.href = 'https://example.com/'; 1");
