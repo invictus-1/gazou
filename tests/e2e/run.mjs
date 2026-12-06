@@ -154,8 +154,15 @@ try {
     }
   }
 
-  // Pick moves on; a filter shows only picks.
+  // Pick and reject start switched off; P offers to turn them on.
   await key('Home'); await wait(600);
+  check('pick and reject start hidden', !(await ev("!!document.querySelector('.app-rating')")));
+  await key('p');
+  check('P says pick and reject is off', !!(await toastSays(/Pick and reject is off/)), await toast());
+  await ev("[...document.querySelectorAll('.app-toast button')].find(b => b.textContent === 'Turn on').click(); 1"); await wait(400);
+  check('Turn on shows the pick and reject buttons', !!(await ev("!!document.querySelector('.app-rating')")));
+
+  // Pick moves on; a filter shows only picks.
   await key('p'); await wait(600);
   check('Pick marks the image and moves on', (await title()).includes('02-photo'), await title());
   const ratingsFile = path.join(tmp, 'data', 'ratings.json');
@@ -227,6 +234,29 @@ try {
   await key('z', ['ctrl']);
   await until(async () => (await film()).includes('03-photo'), 5000);
   check('Ctrl+Z brings them back', has('03-photo.jpg'), await film());
+
+  // Settings: Reject sends straight to the Recycle Bin, Pick moves into a "Picks" folder.
+  const setSelect = (label, value) => ev(`(() => { const s = document.querySelector('select[aria-label="${label}"]'); if (!s) return ''; const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; set.call(s, '${value}'); s.dispatchEvent(new Event('change', { bubbles: true })); return s.value; })()`);
+  const open = async (name) => { await ev(`[...document.querySelectorAll('.gz-film .gz-thumb')].find(b => b.title === '${name}')?.click(); 1`); await until(async () => (await title()).includes(name)); await wait(300); };
+  await key(',', ['ctrl']); await wait(500);
+  const chosen = [await setSelect('When you reject', 'recycle'), await setSelect('When you pick', 'move')].join();
+  check('Settings choose what Pick and Reject do', chosen === 'recycle,move', chosen);
+  await key('Escape'); await wait(400);
+  await open('02-photo.jpg');
+  await key('x');
+  await toastSays(/Recycle Bin/);
+  check('Reject can send an image straight to the Recycle Bin', !has('02-photo.jpg') && !(await film()).includes('02-photo'), await film());
+  await key('z', ['ctrl']);
+  await until(async () => has('02-photo.jpg') && (await film()).includes('02-photo'), 5000);
+  check('Ctrl+Z brings the rejected image back', has('02-photo.jpg'), await film());
+  await open('04-still.png');
+  await key('p');
+  await toastSays(/moved to Picks/);
+  const picked = path.join(dir, 'Picks', '04-still.png');
+  check('Pick can move an image into a Picks folder', fs.existsSync(picked) && !has('04-still.png') && !(await film()).includes('04-still'), await film());
+  await key('z', ['ctrl']);
+  await until(async () => has('04-still.png'), 5000);
+  check('Ctrl+Z moves the pick back', has('04-still.png') && !fs.existsSync(picked));
 
   if (clipboard) {
     // Paste: a copied picture opens as a new image.

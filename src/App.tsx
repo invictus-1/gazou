@@ -77,7 +77,7 @@ const rotateRect = (r: Rect | null, turns: number) => {
 
 export default function App() {
   const [prefs, setPrefsState] = useState<Prefs>(loadPrefs);
-  const setPrefs = (p: Prefs) => { setPrefsState(p); savePrefs(p); };
+  const setPrefs = (u: Prefs | ((p: Prefs) => Prefs)) => setPrefsState((old) => { const n = typeof u === 'function' ? u(old) : u; savePrefs(n); return n; });
   const sort: Sort = { by: prefs.sortBy, desc: prefs.sortDesc };
   const sortRef = useRef(sort);
   sortRef.current = sort;
@@ -640,8 +640,70 @@ export default function App() {
       if (next) guard(() => moveTo(next.path));
     }
   };
-  const toggleFlag = (flag: 1 | 2) => { const was = ratingOf(current).flag; rate({ flag: was === flag ? 0 : flag }, was !== flag); };
+  /** Where Pick or Reject moves an image: the chosen folder, or "Picks" / "Rejects" next to the image. */
+  const flagFolder = (f: Entry, flag: 1 | 2) => (flag === 1 ? prefs.pickFolder : prefs.rejectFolder) || dirName(f.path) + '\\' + (flag === 1 ? 'Picks' : 'Rejects');
+  /** Pick or Reject that moves the image into a folder, keeping its rating there. Undo moves it back. */
+  const flagAndMove = async (f: Entry, flag: 1 | 2) => {
+    flushRotation.current();
+    const before = ratingOf(f);
+    const dest = flagFolder(f, flag);
+    try {
+      const to = await api.moveToFolder(f.path, dest);
+      if (to === f.path) { rate({ flag }, true); return; }
+      const after = { ...before, flag };
+      await api.setRating(to, after).catch(() => {});
+      if (before.flag || before.stars) api.setRating(f.path, NO_RATING).catch(() => {});
+      setRatings((rs) => { const n = { ...rs }; delete n[f.name.toLowerCase()]; return n; });
+      removeFromList(f.path);
+      say(`${flag === 1 ? 'Picked' : 'Rejected'}, moved to ${baseName(dest)}`, 'neutral', flag === 1 ? 'pick' : 'reject', async () => {
+        try {
+          const back = await api.moveToFolder(to, dirName(f.path));
+          await api.setRating(to, NO_RATING).catch(() => {});
+          if (before.flag || before.stars) await api.setRating(back, before).catch(() => {});
+          guardRef.current(() => openPath(back));
+        } catch (e) { say(errText(e), 'danger'); }
+      });
+    } catch (e) { say(errText(e), 'danger'); }
+  };
+  /** Reject that sends the image straight to the Recycle Bin. Undo brings it back. */
+  const rejectToBin = async (f: Entry) => {
+    flushRotation.current();
+    const before = ratingOf(f);
+    try {
+      await api.deleteToTrash(f.path);
+      if (before.flag || before.stars) {
+        api.setRating(f.path, NO_RATING).catch(() => {});
+        setRatings((rs) => { const n = { ...rs }; delete n[f.name.toLowerCase()]; return n; });
+      }
+      removeFromList(f.path);
+      say('Rejected, moved to the Recycle Bin', 'neutral', 'trash', async () => {
+        try {
+          await api.restoreFromTrash(f.path);
+          if (before.flag || before.stars) await api.setRating(f.path, before).catch(() => {});
+          guardRef.current(() => openPath(f.path));
+        } catch (e) { say(errText(e), 'danger'); }
+      });
+    } catch (e) { say(`Can't move ${f.name} to the Recycle Bin. ${errText(e)}`, 'danger'); }
+  };
+  const toggleFlag = (flag: 1 | 2) => {
+    if (!current) return;
+    const was = ratingOf(current).flag;
+    if (was !== flag && !compare && !slideshow) {
+      const action = flag === 1 ? prefs.pickAction : prefs.rejectAction;
+      // Already in the default "Picks" / "Rejects" folder: just mark it.
+      const inPlace = !(flag === 1 ? prefs.pickFolder : prefs.rejectFolder) && baseName(dirName(current.path)).toLowerCase() === (flag === 1 ? 'picks' : 'rejects');
+      if (action === 'recycle' && flag === 2) { guard(() => rejectToBin(current)); return; }
+      if (action === 'move' && !inPlace) { guard(() => flagAndMove(current, flag)); return; }
+    }
+    rate({ flag: was === flag ? 0 : flag }, was !== flag);
+  };
   const setStars = (n: number) => rate({ stars: ratingOf(current).stars === n ? 0 : n });
+
+  const culling = prefs.culling;
+  // Pick and reject turned off: show everything again.
+  useEffect(() => { if (!culling && filter !== 'all') setFilter('all'); }, [culling]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cullingOff = () => setToast({ id: Date.now(), text: 'Pick and reject is off.', tone: 'neutral', icon: 'pick',
+    action: { label: 'Turn on', run: () => setPrefs((p) => ({ ...p, culling: true })) } });
 
   const chooseFilter = (f: Filter) => {
     if (f !== 'all' && !allFiles.some((x) => matches(f, ratings[x.name.toLowerCase()]))) {
@@ -761,14 +823,17 @@ export default function App() {
   const viewItems = (): MenuItem[] => {
     const count = (f: Filter) => allFiles.filter((x) => matches(f, ratings[x.name.toLowerCase()])).length;
     return [
-      { header: 'Show' },
-      ...FILTERS.map(([f, label]): MenuItem => ({ icon: 'blank', label: `${label} (${count(f)})`, checked: filter === f, run: () => chooseFilter(f) })),
-      '-',
+      ...(culling ? [
+        { header: 'Show' },
+        ...FILTERS.map(([f, label]): MenuItem => ({ icon: 'blank', label: `${label} (${count(f)})`, checked: filter === f, run: () => chooseFilter(f) })),
+        '-',
+      ] as MenuItem[] : []),
       { header: 'Sort by' },
       ...SORTS.map(([by, label]): MenuItem => ({ icon: 'blank', label, checked: prefs.sortBy === by, run: () => setPrefs({ ...prefs, sortBy: by }) })),
       { icon: 'blank', label: 'Reverse order', checked: prefs.sortDesc, disabled: prefs.sortBy === 'windows', run: () => setPrefs({ ...prefs, sortDesc: !prefs.sortDesc }) },
       '-',
-      { icon: 'trash', label: `Move rejects to Recycle Bin… (${rejects.length})`, danger: true, disabled: !rejects.length, run: () => setDialog({ kind: 'rejects', paths: rejects.map((f) => f.path) }) },
+      { icon: 'pick', label: 'Pick and reject', checked: culling, run: () => setPrefs({ ...prefs, culling: !culling }) },
+      ...(culling ? [{ icon: 'trash', label: `Move rejects to Recycle Bin… (${rejects.length})`, danger: true, disabled: !rejects.length, run: () => setDialog({ kind: 'rejects', paths: rejects.map((f) => f.path) }) }] as MenuItem[] : []),
     ];
   };
   const moreItems = (): MenuItem[] => [
@@ -799,9 +864,10 @@ export default function App() {
     { icon: 'link', label: 'Copy file path', shortcut: 'Ctrl+Shift+C', run: copyPath },
     { icon: 'folder', label: 'Show in folder', run: () => current && api.showInFolder(current.path) },
     { icon: 'open-with', label: 'Open with…', run: () => current && api.openWith(current.path) },
-    '-',
-    { icon: 'pick', label: r.flag === 1 ? 'Unpick' : 'Pick', shortcut: 'P', run: () => toggleFlag(1) },
-    { icon: 'reject', label: r.flag === 2 ? 'Unreject' : 'Reject', shortcut: 'X', run: () => toggleFlag(2) },
+    ...(culling ? ['-',
+      { icon: 'pick', label: r.flag === 1 ? 'Unpick' : 'Pick', shortcut: 'P', run: () => toggleFlag(1) },
+      { icon: 'reject', label: r.flag === 2 ? 'Unreject' : 'Reject', shortcut: 'X', run: () => toggleFlag(2) },
+    ] as MenuItem[] : []),
     '-',
     { icon: 'rotate-right', label: 'Rotate right', shortcut: 'R', run: () => rotate(1), disabled: !showing || !!compare },
     { icon: 'rotate-left', label: 'Rotate left', shortcut: 'Shift+R', run: () => rotate(-1), disabled: !showing || !!compare },
@@ -852,10 +918,11 @@ export default function App() {
     } else if (ctrl && lk === 'y') {
       const h = history.current;
       if (h.redo.length) { h.undo.push(edits); setEdits(h.redo.pop()!); h.lastKey = ''; }
-    } else if (ctrl && digit != null) setStars(Number(digit));
+    } else if (ctrl && digit != null) { if (culling) setStars(Number(digit)); else cullingOff(); }
     else if (ctrl) used = false;
     else if (k === 'ArrowRight' || k === 'PageDown') { if (slideshow) slideStep.current(1); else goTo(index + 1); }
     else if (k === 'ArrowLeft' || k === 'PageUp') { if (slideshow) slideStep.current(-1); else goTo(index - 1); }
+    else if (['p', 'x', 'u'].includes(lk) && !shift && !culling) cullingOff();
     else if (lk === 'p' && !shift) toggleFlag(1);
     else if (lk === 'x' && !shift) toggleFlag(2);
     else if (lk === 'u' && !shift) rate({ flag: 0 });
@@ -932,8 +999,8 @@ export default function App() {
     <div className={'app-topbar' + (chromeHidden ? ' app-hidden' : '')}>
       <Toolbar>
         <FileTitle name={current.name} index={index + 1} total={files.length} />
-        {filter !== 'all' && <span className="app-filter-chip" title="Only some images are shown">{FILTERS.find(([f]) => f === filter)![1]}</span>}
-        <div className="app-rating" role="group" aria-label="Rating">
+        {culling && filter !== 'all' && <span className="app-filter-chip" title="Only some images are shown">{FILTERS.find(([f]) => f === filter)![1]}</span>}
+        {culling && <div className="app-rating" role="group" aria-label="Rating">
           <IconButton icon="pick" label={r.flag === 1 ? 'Picked' : 'Pick'} shortcut="P" active={r.flag === 1} className="app-rate-pick" onClick={() => toggleFlag(1)} />
           <IconButton icon="reject" label={r.flag === 2 ? 'Rejected' : 'Reject'} shortcut="X" active={r.flag === 2} className="app-rate-reject" onClick={() => toggleFlag(2)} />
           <span className="app-stars">
@@ -942,8 +1009,8 @@ export default function App() {
                 onClick={() => setStars(n)}><Icon name={n <= r.stars ? 'star-filled' : 'star'} /></button>
             ))}
           </span>
-        </div>
-        <ToolbarDivider />
+        </div>}
+        {culling && <ToolbarDivider />}
         <IconButton icon="rotate-left" label="Rotate left" shortcut="Shift+R" onClick={() => rotate(-1)} disabled={!showing || !!compare} />
         <IconButton icon="rotate-right" label="Rotate right" shortcut="R" onClick={() => rotate(1)} disabled={!showing || !!compare} />
         <IconButton icon="crop" label="Crop" shortcut="C" active={cropMode} onClick={() => (cropMode ? applyCrop() : startCrop())} disabled={!editable || !showing || !!compare} />
@@ -1074,7 +1141,7 @@ export default function App() {
             </div>
           ) : compare && pinned ? (
             <div className="gz-stage app-stage" onContextMenu={(e) => e.preventDefault()}>
-              <Compare left={pinned} right={current} leftRating={ratingOf(pinned)} rightRating={r} insetTop={chromeHidden ? 0 : 60}
+              <Compare left={pinned} right={current} leftRating={culling ? ratingOf(pinned) : NO_RATING} rightRating={culling ? r : NO_RATING} insetTop={chromeHidden ? 0 : 60}
                 onSwap={() => { setCompare({ pinned: current.path }); moveTo(pinned.path); }} />
               {toolbar}
             </div>
@@ -1105,7 +1172,7 @@ export default function App() {
               {hint && <div className={'app-slideshow' + (chromeHidden && !picker ? ' app-hidden' : '')}><Icon name={picker ? 'eyedropper' : slideshow?.paused ? 'pause' : 'play'} />{hint}</div>}
             </Stage>
           )}
-          {current && film && !fullscreen && <Filmstrip files={files} index={index} onSelect={goTo} ratings={ratings} onDragOut={dragOut} />}
+          {current && film && !fullscreen && <Filmstrip files={files} index={index} onSelect={goTo} ratings={culling ? ratings : {}} onDragOut={dragOut} />}
         </div>
         {editPanel || infoPanel}
       </div>

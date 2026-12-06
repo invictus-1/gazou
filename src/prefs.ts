@@ -13,8 +13,16 @@ export type Prefs = {
   /** Folder order; "windows" follows the File Explorer window showing the folder. public/early.js reads these two. */
   sortBy: SortBy;
   sortDesc: boolean;
+  /** Pick, reject and stars (P, X, Ctrl+1–5), their filmstrip badges and filters. Off until wanted. */
+  culling: boolean;
   /** After Pick or Reject, move on to the next image. */
   advanceOnFlag: boolean;
+  /** What Pick and Reject do besides marking: move the image to a folder, or (Reject) to the Recycle Bin. */
+  pickAction: 'mark' | 'move';
+  rejectAction: 'mark' | 'move' | 'recycle';
+  /** Where they move it; empty: a "Picks" or "Rejects" folder next to the image. */
+  pickFolder: string;
+  rejectFolder: string;
   /** Last used export settings. */
   exportFormat: 'jpg' | 'png' | 'webp';
   exportQuality: number;
@@ -26,7 +34,8 @@ export type Prefs = {
 
 export const DEFAULT_PREFS: Prefs = {
   enlargeSmall: true, wheel: 'zoom', slideshowSeconds: 4, autoSaveRotation: true, confirmDelete: false,
-  sortBy: 'windows', sortDesc: false, advanceOnFlag: true,
+  sortBy: 'windows', sortDesc: false,
+  culling: false, advanceOnFlag: true, pickAction: 'mark', rejectAction: 'mark', pickFolder: '', rejectFolder: '',
   exportFormat: 'jpg', exportQuality: 85, exportKeep: 'nolocation',
   markColor: '#ff3b30', markSize: 1,
 };

@@ -710,6 +710,66 @@ fn delete_to_trash(path: String) -> Result<(), String> {
     trash::delete(&path).map_err(|e| e.to_string())
 }
 
+/// Moves an image into `folder` (made if needed) and returns its new path. Never replaces a file:
+/// a name that's taken gets " (2)", " (3)"… Moves between drives copy, then remove the original.
+#[tauri::command]
+async fn move_to_folder(path: String, folder: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let from = PathBuf::from(&path);
+        require_image(&from)?;
+        let dir = PathBuf::from(&folder);
+        if !dir.is_absolute() {
+            return Err("Choose a full folder path.".into());
+        }
+        fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make the folder {}: {e}", dir.display()))?;
+        let to = free_name(&dir, &from)?;
+        if from.parent().map(|d| same_dir(d, &dir)).unwrap_or(false) && from.file_name() == to.file_name() {
+            return Ok(path);
+        }
+        match fs::rename(&from, &to) {
+            Ok(()) => {}
+            // ERROR_NOT_SAME_DEVICE: another drive.
+            Err(e) if e.raw_os_error() == Some(17) => {
+                fs::copy(&from, &to).map_err(|e| move_error(e, &from))?;
+                if let Err(e) = fs::remove_file(&from) {
+                    let _ = fs::remove_file(&to);
+                    return Err(move_error(e, &from));
+                }
+            }
+            Err(e) => return Err(move_error(e, &from)),
+        }
+        Ok(to.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn move_error(e: std::io::Error, path: &Path) -> String {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    match e.raw_os_error() {
+        Some(32) | Some(33) => format!("Can't move {name}: another app is using it."),
+        Some(5) => format!("Can't move {name}: Windows didn't allow it (read-only or protected)."),
+        _ => format!("Can't move {name}: {e}"),
+    }
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().to_lowercase();
+    real(a) == real(b)
+}
+
+/// `from`'s name in `dir`, or the first free "name (n).ext" if it's taken.
+fn free_name(dir: &Path, from: &Path) -> Result<PathBuf, String> {
+    let name = from.file_name().ok_or("No file name")?;
+    let first = dir.join(name);
+    if !first.exists() || from.parent().map(|d| same_dir(d, dir)).unwrap_or(false) {
+        return Ok(first);
+    }
+    let stem = from.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = from.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    (2..10_000).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|p| !p.exists()).ok_or_else(|| "Too many files with that name".into())
+}
+
 /// Puts the most recently deleted copy of `path` back from the Recycle Bin.
 #[tauri::command]
 fn restore_from_trash(path: String) -> Result<(), String> {
@@ -947,6 +1007,7 @@ pub fn run() {
             save_image,
             delete_to_trash,
             restore_from_trash,
+            move_to_folder,
             delete_permanently,
             copy_image,
             copy_text,

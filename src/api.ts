@@ -61,6 +61,8 @@ export const api = {
   dragOut: (path: string) => invoke<boolean>('drag_out', { path }),
   deleteToTrash: (path: string) => invoke<void>('delete_to_trash', { path }),
   restoreFromTrash: (path: string) => invoke<void>('restore_from_trash', { path }),
+  /** Moves an image into a folder (made if needed); returns its new path. */
+  moveToFolder: (path: string, folder: string) => invoke<string>('move_to_folder', { path, folder }),
   deletePermanently: (path: string) => invoke<void>('delete_permanently', { path }),
   copyImage: (path: string) => invoke<void>('copy_image', { path }),
   copyText: (text: string) => invoke<void>('copy_text', { text }),

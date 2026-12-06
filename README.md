@@ -28,9 +28,9 @@ No ads, no account, no cloud, no waiting.
 - 🔄 **Rotations save themselves.** Press R and it's done. JPEGs are rotated losslessly (only the EXIF orientation changes). Undo is one key away.
 - ✂️ **Quick fixes built in.** Crop, flip, brightness, contrast, saturation and warmth, previewed live. Nothing is saved until you say so.
 - ✏️ **Mark it up.** Pen, highlighter, arrows, boxes, circles, text and blur, straight on the photo. Copy the result with Ctrl+C and paste it into a chat.
-- ⭐ **Sort through a shoot.** Pick (P) or reject (X), give stars, show only the keepers, compare two shots side by side, and send all the rejects to the Recycle Bin at once.
+- ⭐ **Sort through a shoot.** Turn on Pick and reject, then pick (P) or reject (X), give stars, show only the keepers and compare two shots side by side. Picks and rejects can stay marked, move into folders, or (rejects) go straight to the Recycle Bin.
 - 📷 **HEIC and camera RAW.** iPhone photos and RAW files from Canon, Nikon, Sony, Fujifilm and others open like any JPEG.
-- 🎨 **Eight looks.** Dark, light, Midnight, True black (for OLED screens), Forest, Plum, Paper and Rose, or simply match Windows.
+- 🎨 **Nine looks.** Dark, light, Midnight, True black (for OLED screens), Forest, Plum, Nightshade (black and violet), Paper and Rose, or simply match Windows.
 - 🪶 **Small and private.** One ~13 MB installer, no admin rights, no telemetry. The only network call is the optional update check to GitHub.
 - 🔁 **Updates itself, safely.** One click installs the newest release from this page and reopens Gazou. Every update is signed, and Gazou checks the signature before it runs anything.
 
@@ -50,7 +50,7 @@ No ads, no account, no cloud, no waiting.
     <td><img src="docs/screenshots/settings.jpg" alt="Settings with default viewer status, the theme picker and how Gazou opens" /></td>
   </tr>
   <tr>
-    <td><b>Make it yours.</b> Eight themes, from True black for OLED screens to warm Paper, or follow Windows' light and dark.</td>
+    <td><b>Make it yours.</b> Nine themes, from True black for OLED screens to warm Paper, or follow Windows' light and dark.</td>
     <td><b>Settings that matter.</b> See which image types open in Gazou, choose how it opens (as you left it, maximized or fullscreen), mouse wheel behaviour and more.</td>
   </tr>
 </table>
@@ -87,7 +87,7 @@ For scripted installs, `Gazou-Setup-x.y.z.exe --silent` installs (or updates) wi
 | <kbd>E</kbd> <kbd>C</kbd> <kbd>I</kbd> | Edit panel, crop, info panel |
 | <kbd>M</kbd> | Markup: draw, arrows, shapes, text, blur |
 | <kbd>K</kbd> | Colour picker with magnifier |
-| <kbd>P</kbd> <kbd>X</kbd> <kbd>U</kbd> | Pick, reject, clear the flag |
+| <kbd>P</kbd> <kbd>X</kbd> <kbd>U</kbd> | Pick, reject, clear the flag (once Pick and reject is on) |
 | <kbd>Ctrl</kbd>+<kbd>1</kbd> … <kbd>5</kbd> | Stars (<kbd>Ctrl</kbd>+<kbd>0</kbd> clears) |
 | <kbd>S</kbd> | Compare side by side |
 | <kbd>Ctrl</kbd>+<kbd>S</kbd> | Save (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> Save as) |
@@ -108,7 +108,7 @@ For scripted installs, `Gazou-Setup-x.y.z.exe --silent` installs (or updates) wi
 | **Viewing** | Fit to window (up or down), 100%, wheel zoom toward the cursor, drag to pan, double-click toggles fit / 100%. Neighbours are decoded ahead, one at a time once the current image is up. |
 | **Speed** | Files on local drives are read directly by WebView2 instead of passing through the app, the launch image starts loading before the interface has, and thumbnails wait until the photo you opened is showing. |
 | **Folder** | Follows the order of the Explorer window showing the folder, so ← → match what you see there. Or sort by name, date modified, date taken, size or type, either way round. Filmstrip with cached thumbnails (uses the photo's embedded EXIF thumbnail when it can). |
-| **Culling** | Pick, reject and 0–5 stars, shown on the filmstrip and kept by Gazou (your files aren't touched). Filter to picks, unflagged, rejects or a star rating; Pick and Reject can move on to the next photo. Delete all rejects in one go, with Undo. Compare two photos side by side with zoom and pan kept in step. |
+| **Culling** | Off until you turn on Pick and reject (Settings, or the Sort and filter menu). Pick, reject and 0–5 stars, shown on the filmstrip and kept by Gazou. Filter to picks, unflagged, rejects or a star rating; Pick and Reject can move on to the next photo. In Settings, choose what each does: just mark it, move it into a folder (a Picks or Rejects folder next to the photo, or one you choose), or for rejects, straight to the Recycle Bin. Every move has Undo. Or delete all marked rejects in one go. Compare two photos side by side with zoom and pan kept in step. |
 | **Markup** | Pen, highlighter, arrow, rectangle, ellipse, text, blur and eraser, eight colours, three sizes, Shift for straight lines and squares. Marks follow crops and rotations, and are saved into the image or copied with it. |
 | **Export** | A copy as JPEG, PNG or WebP, at a chosen quality and long edge (4K, 2560, 1920, 1280…), with its size shown before you save. Keep all photo information, everything but the location, or nothing. Saved JPEGs keep their camera details. |
 | **Rotate** | JPEG: only the EXIF orientation changes, pixels untouched. PNG, WebP, BMP, TIFF: rotated and re-encoded losslessly. Several presses become one write. Can be turned off in Settings. |
@@ -116,7 +116,7 @@ For scripted installs, `Gazou-Setup-x.y.z.exe --silent` installs (or updates) wi
 | **Files** | Delete to Recycle Bin with Undo, Shift+Delete for permanent, copy image (with your edits), paste a picture or copied files, drag the photo out into another app, copy path, show in folder, open with, set as desktop background. |
 | **Tools** | Histogram, colour picker with a magnifier (copies the hex value), photo location in Info. |
 | **Window** | Opens maximized the first time, then the way you left it: same size and place, maximized or fullscreen. Or always maximized, or always fullscreen. Keep on top with Ctrl+T. |
-| **Settings** | Default viewer status and a shortcut to Windows' Default apps, theme (eight themes, or match Windows), how Gazou opens, filmstrip, enlarge small images, mouse wheel (zoom or next/previous), slideshow speed, auto-save rotations, ask before deleting, automatic update checks. |
+| **Settings** | Default viewer status and a shortcut to Windows' Default apps, theme (nine themes, or match Windows), how Gazou opens, filmstrip, enlarge small images, mouse wheel (zoom or next/previous), slideshow speed, pick and reject (on or off, and what Pick and Reject do), auto-save rotations, ask before deleting, automatic update checks. |
 | **Updates** | More → Check for updates… shows the newest release's notes and installs it in one click. It also checks quietly once a day; you can turn that off. |
 
 Rotating GIF, animated PNG/WebP, SVG, AVIF, ICO, HEIC and RAW is on screen only; save an edited copy to keep it.

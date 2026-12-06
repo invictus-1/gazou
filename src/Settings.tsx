@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getVersion } from '@tauri-apps/api/app';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { api, DefaultStatus, errText, SortBy, WindowMode } from './api';
 import { Prefs } from './prefs';
 import { autoUpdateOn, setAutoUpdate } from './Updates';
 import { Button, Dialog, Icon, SegmentedControl } from './ui';
 
-export type Theme = 'system' | 'dark' | 'light' | 'midnight' | 'oled' | 'forest' | 'plum' | 'paper' | 'rose';
+export type Theme = 'system' | 'dark' | 'light' | 'midnight' | 'oled' | 'forest' | 'plum' | 'nightshade' | 'paper' | 'rose';
 type Named = Exclude<Theme, 'system'>;
 
 /** Every colour theme, in picker order. Their colours are in styles/tokens.css and styles/themes.css. */
@@ -17,6 +18,7 @@ export const THEMES: Array<{ value: Named; label: string; light?: boolean }> = [
   { value: 'oled', label: 'True black' },
   { value: 'forest', label: 'Forest' },
   { value: 'plum', label: 'Plum' },
+  { value: 'nightshade', label: 'Nightshade' },
   { value: 'paper', label: 'Paper', light: true },
   { value: 'rose', label: 'Rose', light: true },
 ];
@@ -65,6 +67,21 @@ function Row({ label, desc, children }: { label: string; desc?: React.ReactNode;
         {desc && <div className="app-set-desc">{desc}</div>}
       </div>
       <div className="app-set-control">{children}</div>
+    </div>
+  );
+}
+
+/** Where Pick or Reject moves images: a folder named `fallback` next to each image, or one chosen. */
+function FolderChoice({ value, fallback, onChange }: { value: string; fallback: string; onChange: (v: string) => void }) {
+  const choose = async () => {
+    const dir = await openDialog({ directory: true, title: `Move ${fallback.toLowerCase()} to`, defaultPath: value || undefined });
+    if (typeof dir === 'string') onChange(dir);
+  };
+  return (
+    <div className="app-set-folder">
+      <span className="app-set-folder-path" title={value || undefined}>{value || <>A <b>{fallback}</b> folder next to the image</>}</span>
+      <Button icon="folder-open" onClick={choose}>Choose…</Button>
+      {value && <Button variant="ghost" onClick={() => onChange('')}>Reset</Button>}
     </div>
   );
 }
@@ -201,9 +218,37 @@ export function SettingsDialog(p: {
               <Switch label="Reverse order" checked={p.prefs.sortDesc} onChange={set('sortDesc')} />
             </Row>
           )}
-          <Row label="Move on after Pick or Reject" desc="P and X mark the image and go to the next one, for sorting through a shoot quickly.">
-            <Switch label="Move on after Pick or Reject" checked={p.prefs.advanceOnFlag} onChange={set('advanceOnFlag')} />
+        </section>
+
+        <section className="app-set-section">
+          <h3>Pick and reject</h3>
+          <Row label="Pick and reject" desc="For sorting through a shoot: P picks, X rejects, Ctrl+1 to 5 gives stars, and the Sort and filter menu shows only picks, rejects or a rating. Marks are kept by Gazou; your files aren't changed unless you choose a move below.">
+            <Switch label="Pick and reject" checked={p.prefs.culling} onChange={set('culling')} />
           </Row>
+          {p.prefs.culling && (
+            <>
+              <Row label="Move on after Pick or Reject" desc="Go to the next image straight away.">
+                <Switch label="Move on after Pick or Reject" checked={p.prefs.advanceOnFlag} onChange={set('advanceOnFlag')} />
+              </Row>
+              <Row label="When you pick" desc={p.prefs.pickAction === 'move' ? 'The image moves into the folder below, still marked as a pick. Ctrl+Z moves it back.' : 'The image is marked as a pick and stays where it is.'}>
+                <select className="app-select" aria-label="When you pick" value={p.prefs.pickAction} onChange={(e) => set('pickAction')(e.target.value as Prefs['pickAction'])}>
+                  <option value="mark">Just mark it</option>
+                  <option value="move">Move it to a folder</option>
+                </select>
+              </Row>
+              {p.prefs.pickAction === 'move' && <FolderChoice value={p.prefs.pickFolder} fallback="Picks" onChange={set('pickFolder')} />}
+              <Row label="When you reject" desc={p.prefs.rejectAction === 'recycle' ? 'The image goes straight to the Recycle Bin. Ctrl+Z brings it back.'
+                : p.prefs.rejectAction === 'move' ? 'The image moves into the folder below, still marked as a reject. Ctrl+Z moves it back.'
+                : 'The image is marked and dimmed. Sort and filter → Move rejects to Recycle Bin clears them all at once.'}>
+                <select className="app-select" aria-label="When you reject" value={p.prefs.rejectAction} onChange={(e) => set('rejectAction')(e.target.value as Prefs['rejectAction'])}>
+                  <option value="mark">Just mark it</option>
+                  <option value="recycle">Move it to the Recycle Bin</option>
+                  <option value="move">Move it to a folder</option>
+                </select>
+              </Row>
+              {p.prefs.rejectAction === 'move' && <FolderChoice value={p.prefs.rejectFolder} fallback="Rejects" onChange={set('rejectFolder')} />}
+            </>
+          )}
         </section>
 
         <section className="app-set-section">
