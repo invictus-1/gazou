@@ -1,6 +1,6 @@
 [package]
 name = "gazou"
-version = "0.5.0"
+version = "0.5.1"
 description = "A fast, quiet image viewer"
 edition = "2021"
 license = "MIT"
