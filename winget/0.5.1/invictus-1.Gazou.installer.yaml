@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+PackageIdentifier: invictus-1.Gazou
+PackageVersion: 0.5.1
+InstallerType: exe
+Scope: user
+InstallModes:
+  - interactive
+  - silent
+  - silentWithProgress
+InstallerSwitches:
+  Silent: --silent
+  SilentWithProgress: --silent
+UpgradeBehavior: install
+FileExtensions:
+  - jpg
+  - jpeg
+  - jfif
+  - jpe
+  - png
+  - gif
+  - webp
+  - avif
+  - bmp
+  - dib
+  - tif
+  - tiff
+  - ico
+  - svg
+  - heic
+  - heif
+  - cr2
+  - cr3
+  - nef
+  - arw
+  - dng
+  - orf
+  - rw2
+  - raf
+AppsAndFeaturesEntries:
+  - DisplayName: Gazou
+    Publisher: Gazou
+    ProductCode: Gazou
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/invictus-1/gazou/releases/download/v0.5.1/Gazou-Setup-0.5.1.exe
+    InstallerSha256: 973DEE2519C0538AEE75AFACE80F83B09E1CC11B7BD157B224A7D2543A324BEA
+ManifestType: installer
+ManifestVersion: 1.10.0

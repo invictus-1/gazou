@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+PackageIdentifier: invictus-1.Gazou
+PackageVersion: 0.5.1
+PackageLocale: en-US
+Publisher: invictus-1
+PublisherUrl: https://github.com/invictus-1
+PublisherSupportUrl: https://github.com/invictus-1/gazou/issues
+PackageName: Gazou
+PackageUrl: https://github.com/invictus-1/gazou
+License: MIT
+LicenseUrl: https://github.com/invictus-1/gazou/blob/main/LICENSE
+ShortDescription: A fast, free image viewer for Windows.
+Description: |-
+  Gazou opens a double-clicked photo in about a fifth of a second and has the next one ready before you press the arrow key.
+  It rotates JPEGs losslessly, crops and adjusts, marks up photos with arrows, text and blur, helps you pick and reject
+  through a shoot, shows HEIC and camera RAW files, and exports resized copies without the location. No ads, no account, no telemetry.
+Moniker: gazou
+Tags:
+  - image-viewer
+  - photo-viewer
+  - photos
+  - heic
+  - raw
+  - viewer
+ReleaseNotesUrl: https://github.com/invictus-1/gazou/releases/tag/v0.5.1
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0
