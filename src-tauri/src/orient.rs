@@ -47,13 +47,6 @@ pub fn compose_flip(o: u16) -> u16 {
     flip_h(if (1..=8).contains(&o) { o } else { 1 })
 }
 
-pub enum Outcome {
-    /// New file bytes with the orientation tag patched or inserted.
-    Patched(Vec<u8>),
-    /// The file has EXIF but no orientation tag in a place we can patch safely.
-    NeedsReencode,
-}
-
 struct Tiff<'a> {
     data: &'a [u8],
     le: bool,
@@ -74,9 +67,10 @@ impl<'a> Tiff<'a> {
     }
 }
 
-/// Finds the absolute byte offset of the Orientation value (2 bytes) and the endianness.
-fn find_orientation(file: &[u8], tiff_start: usize, tiff_len: usize) -> Option<(usize, bool)> {
-    let data = file.get(tiff_start..tiff_start + tiff_len)?;
+/// The same TIFF structure (a photo's EXIF block, or a whole TIFF file) with its first Orientation
+/// changed by `new`. Only those two bytes change. If there's no usable tag, the first directory is
+/// written again at the end, with one, and everything else stays where it is.
+pub fn turn_tiff(data: &[u8], new: impl Fn(u16) -> u16) -> Option<Vec<u8>> {
     let le = match data.get(0..2)? {
         b"II" => true,
         b"MM" => false,
@@ -88,24 +82,48 @@ fn find_orientation(file: &[u8], tiff_start: usize, tiff_len: usize) -> Option<(
     }
     let ifd = t.u32(4)? as usize;
     let count = t.u16(ifd)? as usize;
+    let end = ifd.checked_add(2 + count * 12)?;
+    let next = data.get(end..end + 4)?;
+    let mut out = data.to_vec();
+    let mut entries: Vec<&[u8]> = Vec::with_capacity(count + 1);
+    let mut was = 1;
     for i in 0..count {
         let e = ifd + 2 + i * 12;
-        if t.u16(e)? == 0x0112 {
-            let typ = t.u16(e + 2)?;
-            let n = t.u32(e + 4)?;
-            // The value itself must be inside the segment too: callers read and write it.
-            if typ != 3 || n != 1 || t.u16(e + 8).is_none() {
-                return None;
+        if t.u16(e)? != 0x0112 {
+            entries.push(&data[e..e + 12]);
+            continue;
+        }
+        match (t.u16(e + 2)?, t.u32(e + 4)?) {
+            (3, 1) => {
+                write_u16(&mut out, e + 8, new(t.u16(e + 8)?), le);
+                return Some(out);
             }
-            return Some((tiff_start + e + 8, le));
+            (4, 1) => was = t.u32(e + 8)?.min(9) as u16,
+            _ => {}
         }
     }
-    None
-}
-
-fn read_u16(file: &[u8], at: usize, le: bool) -> u16 {
-    let b = [file[at], file[at + 1]];
-    if le { u16::from_le_bytes(b) } else { u16::from_be_bytes(b) }
+    let b16 = |v: u16| if le { v.to_le_bytes() } else { v.to_be_bytes() };
+    let b32 = |v: u32| if le { v.to_le_bytes() } else { v.to_be_bytes() };
+    let mut tag = Vec::with_capacity(12);
+    tag.extend_from_slice(&b16(0x0112));
+    tag.extend_from_slice(&b16(3)); // SHORT
+    tag.extend_from_slice(&b32(1));
+    tag.extend_from_slice(&b16(new(was)));
+    tag.extend_from_slice(&[0, 0]);
+    let number = |e: &[u8]| if le { u16::from_le_bytes([e[0], e[1]]) } else { u16::from_be_bytes([e[0], e[1]]) };
+    let at = entries.iter().position(|e| number(e) > 0x0112).unwrap_or(entries.len());
+    entries.insert(at, &tag);
+    if out.len() % 2 == 1 {
+        out.push(0);
+    }
+    let start = u32::try_from(out.len()).ok()?;
+    out.extend_from_slice(&b16(u16::try_from(entries.len()).ok()?));
+    for e in &entries {
+        out.extend_from_slice(e);
+    }
+    out.extend_from_slice(next);
+    out[4..8].copy_from_slice(&b32(start));
+    Some(out)
 }
 
 fn write_u16(file: &mut [u8], at: usize, v: u16, le: bool) {
@@ -134,18 +152,9 @@ fn minimal_exif(orientation: u16) -> Vec<u8> {
     seg
 }
 
-/// Reads the current orientation (1 when absent).
-#[cfg(test)]
-pub fn current(file: &[u8]) -> u16 {
-    match locate(file) {
-        Some(Loc::Tag(at, le)) => read_u16(file, at, le),
-        _ => 1,
-    }
-}
-
 enum Loc {
-    Tag(usize, bool),
-    ExifWithoutTag,
+    /// The EXIF segment (marker and length included).
+    Exif(std::ops::Range<usize>),
     NoExif(usize), // insertion point
 }
 
@@ -181,57 +190,39 @@ fn locate(file: &[u8]) -> Option<Loc> {
         if marker == 0xE0 {
             insert_at = pos + 2 + len; // after JFIF APP0
         }
-        if marker == 0xE1 && file.get(body..body + 6) == Some(b"Exif\0\0") {
-            let tiff_start = body + 6;
-            let tiff_len = len.saturating_sub(8);
-            return Some(match find_orientation(file, tiff_start, tiff_len) {
-                Some((at, le)) => Loc::Tag(at, le),
-                None => Loc::ExifWithoutTag,
-            });
+        if marker == 0xE1 && len >= 8 && file.get(body..body + 6) == Some(b"Exif\0\0") {
+            return Some(Loc::Exif(pos..pos + 2 + len));
         }
         pos += 2 + len;
     }
     Some(Loc::NoExif(insert_at))
 }
 
-pub fn rotate(file: &[u8], quarter_turns_cw: i32) -> Option<Outcome> {
-    match locate(file)? {
-        Loc::Tag(at, le) => {
-            let mut out = file.to_vec();
-            let o = read_u16(file, at, le);
-            write_u16(&mut out, at, compose(o, quarter_turns_cw), le);
-            Some(Outcome::Patched(out))
+/// The same JPEG with its orientation changed by `new`. The pixels and all other information stay
+/// as they are. None if the file or its EXIF is damaged.
+fn turn(file: &[u8], new: impl Fn(u16) -> u16) -> Option<Vec<u8>> {
+    let (cut, seg) = match locate(file)? {
+        Loc::Exif(seg) => {
+            let tiff = turn_tiff(&file[seg.start + 10..seg.end], new)?;
+            let len = u16::try_from(tiff.len() + 8).ok()?;
+            let mut v = vec![0xFF, 0xE1];
+            v.extend_from_slice(&len.to_be_bytes());
+            v.extend_from_slice(b"Exif\0\0");
+            v.extend_from_slice(&tiff);
+            (seg, v)
         }
-        Loc::NoExif(insert_at) => {
-            let o = compose(1, quarter_turns_cw);
-            let mut out = Vec::with_capacity(file.len() + 40);
-            out.extend_from_slice(&file[..insert_at]);
-            out.extend_from_slice(&minimal_exif(o));
-            out.extend_from_slice(&file[insert_at..]);
-            Some(Outcome::Patched(out))
-        }
-        Loc::ExifWithoutTag => Some(Outcome::NeedsReencode),
-    }
+        Loc::NoExif(at) => (at..at, minimal_exif(new(1))),
+    };
+    Some([&file[..cut.start], &seg, &file[cut.end..]].concat())
 }
 
-/// The same JPEG with its orientation set to `o` (patched or added). None if it can't be done
-/// without re-encoding.
+pub fn rotate(file: &[u8], quarter_turns_cw: i32) -> Option<Vec<u8>> {
+    turn(file, |o| compose(o, quarter_turns_cw))
+}
+
+/// The same JPEG with its orientation set to `o`.
 pub fn with_orientation(file: &[u8], o: u16) -> Option<Vec<u8>> {
-    match locate(file)? {
-        Loc::Tag(at, le) => {
-            let mut out = file.to_vec();
-            write_u16(&mut out, at, o, le);
-            Some(out)
-        }
-        Loc::NoExif(insert_at) => {
-            let mut out = Vec::with_capacity(file.len() + 40);
-            out.extend_from_slice(&file[..insert_at]);
-            out.extend_from_slice(&minimal_exif(o));
-            out.extend_from_slice(&file[insert_at..]);
-            Some(out)
-        }
-        Loc::ExifWithoutTag => None,
-    }
+    turn(file, |_| o)
 }
 
 /// Where a new APP1 segment goes: after SOI and any JFIF APP0.
@@ -267,13 +258,59 @@ mod tests {
         }
     }
 
+    fn current(file: &[u8]) -> u16 {
+        let ex = exif::Reader::new().read_from_container(&mut std::io::Cursor::new(file)).unwrap();
+        ex.get_field(exif::Tag::Orientation, exif::In::PRIMARY).unwrap().value.get_uint(0).unwrap() as u16
+    }
+
     #[test]
     fn inserts_and_patches() {
         let jpeg = vec![0xFF, 0xD8, 0xFF, 0xDA, 0, 2, 0xFF, 0xD9];
-        let Some(Outcome::Patched(a)) = rotate(&jpeg, 1) else { panic!() };
+        let a = rotate(&jpeg, 1).unwrap();
         assert_eq!(current(&a), 6);
-        let Some(Outcome::Patched(b)) = rotate(&a, 1) else { panic!() };
+        let b = rotate(&a, 1).unwrap();
         assert_eq!(current(&b), 3);
         assert_eq!(b.len(), a.len());
+        assert_eq!(current(&with_orientation(&b, 8).unwrap()), 8);
+    }
+
+    #[test]
+    fn adds_the_tag_to_photo_information_without_one() {
+        for le in [true, false] {
+            let n16 = |v: u16| if le { v.to_le_bytes() } else { v.to_be_bytes() };
+            let n32 = |v: u32| if le { v.to_le_bytes() } else { v.to_be_bytes() };
+            let mut tiff = if le { b"II".to_vec() } else { b"MM".to_vec() };
+            tiff.extend(n16(42));
+            tiff.extend(n32(8));
+            tiff.extend(n16(2));
+            for (tag, at) in [(0x010Fu16, 38u32), (0x0131, 46)] {
+                tiff.extend(n16(tag));
+                tiff.extend(n16(2));
+                tiff.extend(n32(8));
+                tiff.extend(n32(at));
+            }
+            tiff.extend(n32(0));
+            tiff.extend(b"TestCam\0Gazou 1\0");
+            let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE1];
+            jpeg.extend(((tiff.len() + 8) as u16).to_be_bytes());
+            jpeg.extend(b"Exif\0\0");
+            jpeg.extend(&tiff);
+            let pixels = [0xFF, 0xDA, 0, 2, 1, 2, 3, 0xFF, 0xD9];
+            jpeg.extend(pixels);
+            let out = rotate(&jpeg, 1).unwrap();
+            assert_eq!(current(&out), 6);
+            assert!(out.ends_with(&pixels));
+            let ex = exif::Reader::new().read_from_container(&mut std::io::Cursor::new(&out)).unwrap();
+            let text = |t| ex.get_field(t, exif::In::PRIMARY).unwrap().display_value().to_string();
+            assert_eq!((text(exif::Tag::Make), text(exif::Tag::Software)), ("\"TestCam\"".into(), "\"Gazou 1\"".into()));
+            // The next turn changes the tag in place.
+            assert_eq!(rotate(&out, 1).unwrap().len(), out.len());
+        }
+    }
+
+    #[test]
+    fn damaged_photo_information_is_left_alone() {
+        let jpeg = [&[0xFF, 0xD8, 0xFF, 0xE1, 0, 16][..], b"Exif\0\0II*\0\xff\xff\xff\x7f", &[0xFF, 0xDA, 0, 2, 0xFF, 0xD9]].concat();
+        assert!(rotate(&jpeg, 1).is_none());
     }
 }

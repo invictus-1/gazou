@@ -25,16 +25,33 @@ const DETACHED_PROCESS: u32 = 0x0000_0008;
 const UPDATE_PUBLIC_KEY: &str = include_str!("../update-key.pub");
 
 /// Checks `data` against a signature file from `tauri signer sign` (base64 of a minisign
-/// signature) and the built-in public key.
-fn verify_signature(data: &[u8], sig_file: &str) -> Result<(), String> {
+/// signature) and the built-in public key. Returns the file name that was signed along with it.
+fn verify_signature(data: &[u8], sig_file: &str) -> Result<String, String> {
     use base64::Engine;
     let b64 = base64::engine::general_purpose::STANDARD;
     let text = |s: &str| b64.decode(s.trim()).ok().and_then(|b| String::from_utf8(b).ok());
     let bad = || "This update's signature doesn't match, so it wasn't installed.".to_string();
     let key = text(UPDATE_PUBLIC_KEY).and_then(|k| minisign_verify::PublicKey::decode(&k).ok()).ok_or_else(bad)?;
     let sig = text(sig_file).and_then(|s| minisign_verify::Signature::decode(&s).ok()).ok_or_else(bad)?;
-    key.verify(data, &sig, false).map_err(|_| bad())
+    key.verify(data, &sig, false).map_err(|_| bad())?;
+    Ok(sig.trusted_comment().split('\t').find_map(|p| p.strip_prefix("file:")).unwrap_or_default().to_string())
 }
+
+/// Is this signed name Gazou's setup, and newer than this one? An old setup, or another file signed
+/// with the same key, is refused even though its signature is real.
+fn is_newer_setup(signed: &str) -> bool {
+    signed.strip_prefix("Gazou-Setup-").and_then(|v| v.strip_suffix(".exe")).is_some_and(|v| parse(v) > parse(env!("CARGO_PKG_VERSION")))
+}
+
+fn verify_setup(data: &[u8], sig_file: &str) -> Result<(), String> {
+    match is_newer_setup(&verify_signature(data, sig_file)?) {
+        true => Ok(()),
+        false => Err("This download isn't a newer Gazou, so it wasn't installed.".into()),
+    }
+}
+
+/// Far more than a setup needs. A download that goes on past it is stopped.
+const MAX_SETUP: u64 = 200 << 20;
 
 #[derive(Deserialize)]
 struct GhRelease {
@@ -223,6 +240,11 @@ fn download(app: &AppHandle, url: &str, name: &str) -> Result<String, String> {
         }
         file.write_all(&buf[..n]).map_err(|e| format!("Couldn't save the update: {e}"))?;
         done += n as u64;
+        if done > MAX_SETUP {
+            drop(file);
+            let _ = fs::remove_file(&part);
+            return Err("The download is far larger than it should be, so it was stopped.".into());
+        }
         if last.elapsed() > Duration::from_millis(80) {
             let _ = app.emit("update-progress", DownloadProgress { done, total });
             last = Instant::now();
@@ -249,7 +271,7 @@ fn download(app: &AppHandle, url: &str, name: &str) -> Result<String, String> {
         let _ = fs::remove_file(&part);
         return Err("This update isn't signed, so it wasn't installed. You can download it from the release page instead.".into());
     };
-    if let Err(e) = verify_signature(&bytes, &sig) {
+    if let Err(e) = verify_setup(&bytes, &sig) {
         let _ = fs::remove_file(&part);
         return Err(e);
     }
@@ -274,7 +296,7 @@ pub fn install_update(app: AppHandle, path: String) -> Result<(), String> {
     }
     // Checked again just before it runs, in case the file changed since the download.
     let sig = fs::read_to_string(sig_path(&p)).map_err(|_| "The update file is missing. Download it again.".to_string())?;
-    verify_signature(&fs::read(&p).map_err(|e| e.to_string())?, &sig)?;
+    verify_setup(&fs::read(&p).map_err(|e| e.to_string())?, &sig)?;
     Command::new(&p)
         .arg("--update")
         .creation_flags(DETACHED_PROCESS)
@@ -284,12 +306,18 @@ pub fn install_update(app: AppHandle, path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// `url`, if it's a page of the Gazou repo.
+fn repo_page(url: &str) -> Option<String> {
+    let u = tauri::Url::parse(url).ok()?;
+    let rest = u.path().strip_prefix(&format!("/{REPO}"))?;
+    let ours = u.scheme() == "https" && u.host_str() == Some("github.com") && u.port().is_none() && u.username().is_empty() && u.password().is_none();
+    (ours && (rest.is_empty() || rest.starts_with('/'))).then(|| u.to_string())
+}
+
 /// Opens a page of the Gazou repo in the default browser.
 #[tauri::command]
 pub fn open_repo_page(url: String) -> Result<(), String> {
-    if !url.starts_with(&format!("https://github.com/{REPO}")) {
-        return Err("Not a Gazou page.".into());
-    }
+    let url = repo_page(&url).ok_or("Not a Gazou page.")?;
     Command::new("rundll32")
         .args(["url.dll,FileProtocolHandler", &url])
         .spawn()
@@ -308,6 +336,11 @@ mod release_url_tests {
         assert!(!is_release_download("http://github.com/invictus-1/gazou/releases/download/v1/a.exe"));
         assert!(!is_release_download("https://github.com.evil.io/invictus-1/gazou/releases/download/v1/a.exe"));
         assert!(!is_release_download("https://github.com:8443/invictus-1/gazou/releases/download/v1/a.exe"));
+        assert!(repo_page("https://github.com/invictus-1/gazou").is_some());
+        assert!(repo_page("https://github.com/invictus-1/gazou/releases/tag/v0.5.1").is_some());
+        assert!(repo_page("https://github.com/invictus-1/gazou-evil").is_none());
+        assert!(repo_page("https://github.com/invictus-1/gazou/../../evil/x").is_none());
+        assert!(repo_page("https://github.com/invictus-1/gazou@evil.io/").is_none());
         assert!(is_github_file_host("https://release-assets.githubusercontent.com/x"));
         assert!(!is_github_file_host("http://objects.githubusercontent.com/x"));
         assert!(!is_github_file_host("https://githubusercontent.com.evil.io/x"));
@@ -327,12 +360,17 @@ mod tests {
 
 #[cfg(test)]
 mod signature_tests {
-    use super::verify_signature;
+    use super::{is_newer_setup, verify_setup, verify_signature};
     const DATA: &[u8] = include_bytes!("../tests-data/signature-test.txt");
     const SIG: &str = include_str!("../tests-data/signature-test.txt.sig");
     #[test]
     fn accepts_only_what_the_release_key_signed() {
-        assert!(verify_signature(DATA, SIG).is_ok());
+        assert_eq!(verify_signature(DATA, SIG).as_deref(), Ok("fixture.txt"));
+        assert!(verify_setup(DATA, SIG).is_err(), "signed, but not a setup");
+        assert!(is_newer_setup("Gazou-Setup-999.0.0.exe"));
+        assert!(!is_newer_setup(concat!("Gazou-Setup-", env!("CARGO_PKG_VERSION"), ".exe")));
+        assert!(!is_newer_setup("Gazou-Setup-0.1.0.exe"));
+        assert!(!is_newer_setup("Other-Setup-999.0.0.exe"));
         let mut changed = DATA.to_vec();
         changed[0] ^= 1;
         assert!(verify_signature(&changed, SIG).is_err());

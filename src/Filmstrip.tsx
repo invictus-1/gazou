@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { api, canView, Entry, Rating } from './api';
 import { Icon } from './ui';
@@ -35,6 +35,21 @@ function requestThumb(key: string, path: string, done: (u: string | null) => voi
   return () => { const i = queue.indexOf(job); if (i >= 0) queue.splice(i, 1); };
 }
 
+// One observer for the whole strip: a folder can hold thousands of images.
+const onSight = new WeakMap<Element, (visible: boolean) => void>();
+let strip: { root: Element; io: IntersectionObserver } | null = null;
+function watch(el: Element, see: (visible: boolean) => void) {
+  const root = el.closest('.gz-film')!;
+  if (strip?.root !== root) {
+    strip?.io.disconnect();
+    strip = { root, io: new IntersectionObserver((es) => { for (const e of es) onSight.get(e.target)?.(e.isIntersecting); }, { root, rootMargin: '0px 400px' }) };
+  }
+  const { io } = strip;
+  onSight.set(el, see);
+  io.observe(el);
+  return () => io.unobserve(el);
+}
+
 const Thumb = memo(function Thumb({ entry, current, onSelect, index, flag, stars, onDragOut }: {
   entry: Entry; current: boolean; index: number; onSelect: (i: number) => void; flag: number; stars: number; onDragOut?: (path: string) => void;
 }) {
@@ -44,12 +59,7 @@ const Thumb = memo(function Thumb({ entry, current, onSelect, index, flag, stars
   const [url, setUrl] = useState<string | null>(() => cache.get(key) ?? null);
   const [visible, setVisible] = useState(false);
 
-  useEffect(() => {
-    const el = ref.current!;
-    const io = new IntersectionObserver(([e]) => setVisible(e.isIntersecting), { root: el.parentElement, rootMargin: '0px 400px' });
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
+  useEffect(() => watch(ref.current!, setVisible), []);
   useEffect(() => {
     if (!visible || !canView(entry.path)) return;
     const hit = cache.get(key);
@@ -83,16 +93,42 @@ const Thumb = memo(function Thumb({ entry, current, onSelect, index, flag, stars
   );
 });
 
-export function Filmstrip({ files, index, onSelect, ratings, onDragOut }: {
-  files: Entry[]; index: number; onSelect: (i: number) => void; ratings: Record<string, Rating>; onDragOut?: (path: string) => void;
+type Select = (i: number) => void;
+type Ratings = Record<string, Rating>;
+
+/** Part of the strip. Moving to the next image only draws the parts it leaves and enters again. */
+const Group = memo(function Group({ files, from, current, onSelect, ratings, onDragOut }: {
+  files: Entry[]; from: number; current: number; onSelect: Select; ratings: Ratings; onDragOut?: (path: string) => void;
 }) {
+  return (
+    <>
+      {files.slice(from, from + GROUP).map((f, i) => {
+        const r = ratings[f.name.toLowerCase()];
+        return <Thumb key={f.path} entry={f} index={from + i} current={i === current} onSelect={onSelect} flag={r?.flag ?? 0} stars={r?.stars ?? 0} onDragOut={onDragOut} />;
+      })}
+    </>
+  );
+});
+const GROUP = 200;
+
+const NONE: Ratings = {};
+
+export function Filmstrip({ files, index, onSelect, ratings, onDragOut }: {
+  files: Entry[]; index: number; onSelect: Select; ratings?: Ratings; onDragOut?: (path: string) => void;
+}) {
+  // The caller's function changes with every image; the thumbnails get one that doesn't.
+  const latest = useRef(onSelect);
+  latest.current = onSelect;
+  const select = useCallback((i: number) => latest.current(i), []);
+  const groups = [];
+  for (let from = 0; from < files.length; from += GROUP) {
+    const at = index - from;
+    groups.push(<Group key={from} files={files} from={from} current={at >= 0 && at < GROUP ? at : -1} onSelect={select} ratings={ratings ?? NONE} onDragOut={onDragOut} />);
+  }
   return (
     <div className="gz-film" role="listbox" aria-label="Images in folder" aria-orientation="horizontal"
       onWheel={(e) => { e.currentTarget.scrollLeft += e.deltaY + e.deltaX; }}>
-      {files.map((f, i) => {
-        const r = ratings[f.name.toLowerCase()];
-        return <Thumb key={f.path} entry={f} index={i} current={i === index} onSelect={onSelect} flag={r?.flag ?? 0} stars={r?.stars ?? 0} onDragOut={onDragOut} />;
-      })}
+      {groups}
     </div>
   );
 }

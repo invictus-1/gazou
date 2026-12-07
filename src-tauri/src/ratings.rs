@@ -24,8 +24,28 @@ struct Store {
     folders: HashMap<String, HashMap<String, Rating>>,
 }
 
+/// When ratings.json was last written, and its size. Every open Gazou window is its own program, so
+/// another one may have changed the file.
+type Stamp = Option<(std::time::SystemTime, u64)>;
+fn stamp(p: &Path) -> Stamp {
+    let m = std::fs::metadata(p).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
 #[derive(Default)]
-pub struct Ratings(Mutex<Option<(PathBuf, Store)>>);
+pub struct Ratings(Mutex<Option<(Stamp, Store)>>);
+
+fn read(p: &Path) -> Result<Store, String> {
+    match std::fs::read(p) {
+        Ok(b) => Ok(serde_json::from_slice(&b).unwrap_or_else(|_| {
+            // Damaged: kept aside rather than written over.
+            let _ = std::fs::rename(p, p.with_extension("damaged.json"));
+            Store::default()
+        })),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Store::default()),
+        Err(e) => Err(format!("Couldn't read your picks and stars. {e}")),
+    }
+}
 
 fn file_path(app: &AppHandle) -> Result<PathBuf, String> {
     // Tests point this somewhere of their own.
@@ -45,14 +65,17 @@ fn split(path: &str) -> Option<(String, String)> {
 }
 
 fn with<T>(app: &AppHandle, state: &Ratings, f: impl FnOnce(&mut Store, &Path) -> T) -> Result<T, String> {
-    let mut guard = state.0.lock().map_err(|_| "busy")?;
-    if guard.is_none() {
-        let p = file_path(app)?;
-        let store = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        *guard = Some((p, store));
-    }
-    let (p, store) = guard.as_mut().unwrap();
-    Ok(f(store, p))
+    let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    let p = file_path(app)?;
+    let now = stamp(&p);
+    let store = match guard.take() {
+        Some((was, store)) if was == now => store,
+        _ => read(&p)?,
+    };
+    let (was, store) = guard.insert((now, store));
+    let out = f(store, &p);
+    *was = stamp(&p);
+    Ok(out)
 }
 
 /// Ratings in `folder`, by lower-cased file name.
@@ -79,7 +102,7 @@ pub fn set_rating(app: AppHandle, state: State<Ratings>, path: String, rating: R
         if let Some(d) = file.parent() {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
-        let tmp = file.with_extension("json.tmp");
+        let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
         std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, file).map_err(|e| e.to_string())
     })?

@@ -110,7 +110,7 @@ export function MarksLayer(p: {
               <React.Fragment key={m.id}>
                 <clipPath id={`gz-blur-clip-${m.id}`} clipPathUnits="userSpaceOnUse"><rect x={r.x} y={r.y} width={r.w} height={r.h} /></clipPath>
                 <filter id={`gz-blur-${m.id}`} x={r.x - m.size * 4} y={r.y - m.size * 4} width={r.w + m.size * 8} height={r.h + m.size * 8} filterUnits="userSpaceOnUse">
-                  <feGaussianBlur stdDeviation={m.size * 1.4} />
+                  <feGaussianBlur stdDeviation={m.size * 0.8} />
                 </filter>
               </React.Fragment>
             );

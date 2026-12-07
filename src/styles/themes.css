@@ -153,3 +153,6 @@
   --checker-b: #eddfe4;
   --shadow-float: 0 8px 28px rgba(42, 28, 34, 0.16), 0 0 0 1px rgba(42, 28, 34, 0.08);
 }
+
+/* Scrollbars in the theme's own grey. (The filmstrip has its own.) */
+[role=dialog], [role=dialog] *, .gz-panel, .gz-panel * { scrollbar-color: var(--line-strong) transparent; }

@@ -1,19 +1,22 @@
 mod orient;
 
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+use image::codecs::{jpeg::JpegEncoder, png::PngEncoder, webp::WebPEncoder};
+use image::{DynamicImage, ImageFormat};
 use serde::Serialize;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::sync::OnceLock;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{ipc::Request, AppHandle, Manager};
 
 mod defaults;
 mod dragout;
 mod folderhost;
 mod metadata;
+mod pixels;
 mod ratings;
 mod rawpreview;
 mod shellorder;
@@ -21,12 +24,28 @@ mod update;
 mod wic;
 mod winstate;
 
+use pixels::Picture;
+
 /// Everything Gazou lists in a folder. The webview draws most of these itself; TIFF, HEIC and
 /// camera RAW are converted once (see `viewable`).
 const EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "jfif", "jpe", "png", "gif", "webp", "avif", "bmp", "dib", "ico", "svg", "tif", "tiff",
     "heic", "heif", "cr2", "cr3", "nef", "arw", "dng", "orf", "rw2", "raf",
 ];
+
+const DAMAGED: &str = "Can't open this file. It may be damaged.";
+
+/// Runs slow work off the main thread. If a decoder crashes on a damaged file, that's an error like
+/// any other.
+async fn slow<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.unwrap_or_else(|_| Err(DAMAGED.into()))
+}
+
+/// The same for the Recycle Bin, which needs a thread nothing else has used (its COM mode differs
+/// from the decoders').
+async fn alone<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    slow(move || std::thread::spawn(f).join().unwrap_or_else(|_| Err("The Recycle Bin didn't answer.".into()))).await
+}
 
 fn ext_of(p: &Path) -> String {
     p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()
@@ -39,6 +58,9 @@ fn is_image(p: &Path) -> bool {
 const RAW: &[&str] = &["cr2", "cr3", "nef", "arw", "dng", "orf", "rw2", "raf"];
 fn is_raw(ext: &str) -> bool {
     RAW.contains(&ext)
+}
+fn is_jpeg(ext: &str) -> bool {
+    matches!(ext, "jpg" | "jpeg" | "jfif" | "jpe")
 }
 fn is_heif(ext: &str) -> bool {
     matches!(ext, "heic" | "heif")
@@ -56,11 +78,26 @@ const SAVEABLE: &[&str] = &["jpg", "jpeg", "jfif", "jpe", "png", "webp", "bmp", 
 const MAX_FILE: u64 = 1 << 30;
 
 fn read_image(p: &Path) -> Result<Vec<u8>, String> {
-    let len = fs::metadata(p).map_err(|e| friendly(e, p))?.len();
+    let len = fs::metadata(p).map_err(|e| cant("open", e, p))?.len();
     if len > MAX_FILE {
         return Err("This file is too large for Gazou to open (over 1 GB).".into());
     }
-    fs::read(p).map_err(|e| friendly(e, p))
+    fs::read(p).map_err(|e| cant("open", e, p))
+}
+
+/// Is this file only in the cloud (OneDrive and the like)? Reading it would download it.
+fn online_only(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_OFFLINE
+        meta.file_attributes() & (0x40_0000 | 0x1000) != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        false
+    }
 }
 
 fn mtime_ms(meta: &fs::Metadata) -> u64 {
@@ -86,12 +123,46 @@ struct Folder {
     base: Option<String>,
 }
 
-/// The path Gazou was launched with (file association, "Open with", drag onto the exe).
+/// What Gazou was started with. Worked out once: after that, Gazou leaves the folder it started in.
+struct Launch {
+    /// File association, "Open with", drag onto the exe.
+    path: Option<String>,
+    /// `--settings`: the Seikatsu hub's Settings button.
+    settings: bool,
+}
+
+fn launch() -> &'static Launch {
+    static LAUNCH: OnceLock<Launch> = OnceLock::new();
+    LAUNCH.get_or_init(|| {
+        let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+        let settings = args.iter().any(|a| a.as_os_str() == "--settings");
+        // Made absolute: a relative path (from a command line) has no folder to list or to serve.
+        let path = args.into_iter().find(|p| p.exists()).map(|p| std::path::absolute(&p).unwrap_or(p).to_string_lossy().into_owned());
+        Launch { path, settings }
+    })
+}
+
 #[tauri::command]
 fn launch_path() -> Option<String> {
-    // Made absolute: a relative path (from a command line) has no folder to list or to serve.
-    let p = std::env::args_os().skip(1).map(PathBuf::from).find(|p| p.exists())?;
-    Some(std::path::absolute(&p).unwrap_or(p).to_string_lossy().into_owned())
+    launch().path.clone()
+}
+
+#[tauri::command]
+fn wants_settings() -> bool {
+    launch().settings
+}
+
+/// Windows starts Gazou in the photo's folder. Staying there would keep that folder from being
+/// renamed or deleted, and Windows would look in it for program files (DLLs).
+fn leave_folder() {
+    launch();
+    #[cfg(windows)]
+    unsafe {
+        windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW([0u16].as_ptr());
+    }
+    if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
+        let _ = std::env::set_current_dir(dir);
+    }
 }
 
 /// Just the image Gazou was launched with, as a one-file folder: enough to start showing it at
@@ -127,13 +198,12 @@ struct Sort {
 /// Lists the images next to `path` (or inside it, if it is a folder), sorted.
 #[tauri::command]
 async fn list_folder(app: AppHandle, path: String, sort: Option<Sort>) -> Result<Folder, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    slow(move || {
         let mut f = read_folder(&path, &sort.unwrap_or_default())?;
         f.base = folderhost::base_for(&app, &f.folder);
         Ok(f)
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 fn read_folder(path: &str, sort: &Sort) -> Result<Folder, String> {
@@ -205,7 +275,11 @@ fn date_taken(p: &Path) -> Option<String> {
     use std::io::Read;
     // The EXIF block is near the start; reading a little avoids loading whole RAW files.
     let mut head = Vec::with_capacity(512 * 1024);
-    fs::File::open(p).ok()?.take(512 * 1024).read_to_end(&mut head).ok()?;
+    let file = fs::File::open(p).ok()?;
+    if online_only(&file.metadata().ok()?) {
+        return None;
+    }
+    file.take(512 * 1024).read_to_end(&mut head).ok()?;
     let ex = exif::Reader::new().read_from_container(&mut Cursor::new(&head)).ok()?;
     let f = ex.get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY).or_else(|| ex.get_field(exif::Tag::DateTime, exif::In::PRIMARY))?;
     match &f.value {
@@ -242,12 +316,13 @@ struct Info {
 }
 
 /// File details plus the handful of EXIF fields people actually look at.
-#[tauri::command]
+#[tauri::command(async)]
 fn file_info(path: String) -> Result<Info, String> {
     let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
     let created = meta.created().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
     let mut exif_rows = Vec::new();
-    if let Ok(file) = fs::File::open(&path) {
+    // Some formats are read whole.
+    if let Some(file) = (meta.len() <= MAX_FILE).then(|| fs::File::open(&path).ok()).flatten() {
         if let Ok(ex) = exif::Reader::new().read_from_container(&mut BufReader::new(file)) {
             if let Some(v) = gps_text(&ex) {
                 exif_rows.push(("Location".into(), v));
@@ -313,14 +388,38 @@ fn cache_key(path: &str, meta: &fs::Metadata, extra: &str) -> String {
     format!("{:016x}", h.finish())
 }
 
-/// Decodes with EXIF orientation applied.
-fn decode_oriented(bytes: &[u8]) -> Result<DynamicImage, String> {
-    let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
-    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
-    let orientation = decoder.orientation().map_err(|e| e.to_string())?;
-    let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-    img.apply_orientation(orientation);
-    Ok(img)
+/// Marks a cached file as used, so `tidy` keeps it. Only now and then: it costs a write.
+fn used(p: &Path, every: Duration) {
+    let old = fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a > every);
+    if old {
+        let _ = fs::File::options().write(true).open(p).and_then(|f| f.set_modified(SystemTime::now()));
+    }
+}
+
+const HOUR: Duration = Duration::from_secs(3600);
+const DAY: Duration = Duration::from_secs(24 * 3600);
+
+/// Removes cached files not used for `days`, then the longest unused until the rest fit in `most`
+/// bytes. Anything used today stays: it may be on screen.
+fn tidy(dir: &Path, most: u64, days: u32) {
+    let mut files: Vec<(Duration, u64, PathBuf)> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok().filter(|m| m.is_file())?;
+            Some((m.modified().ok()?.elapsed().unwrap_or_default(), m.len(), e.path()))
+        })
+        .collect();
+    files.sort();
+    let mut total = 0;
+    for (age, size, path) in files {
+        total += size;
+        // A .tmp is a write that never finished.
+        if age > DAY && (total > most || age > DAY * days || ext_of(&path) == "tmp") && fs::remove_file(&path).is_ok() {
+            total -= size;
+        }
+    }
 }
 
 /// The small JPEG most cameras and phones embed in EXIF; far faster than decoding the full image.
@@ -329,8 +428,9 @@ fn embedded_thumbnail(bytes: &[u8]) -> Option<DynamicImage> {
     use exif::{In, Tag};
     let off = ex.get_field(Tag::JPEGInterchangeFormat, In::THUMBNAIL)?.value.get_uint(0)? as usize;
     let len = ex.get_field(Tag::JPEGInterchangeFormatLength, In::THUMBNAIL)?.value.get_uint(0)? as usize;
-    let data = ex.buf().get(off..off + len)?;
-    let mut thumb = image::load_from_memory_with_format(data, ImageFormat::Jpeg).ok()?;
+    let data = ex.buf().get(off..off.checked_add(len)?)?;
+    // A thumbnail is small. One that claims otherwise isn't worth the memory.
+    let mut thumb = pixels::decode(data, 64 << 20).ok()?.img;
     // Reject letterboxed thumbnails (a 4:3 thumb for a 3:2 photo has black bars).
     let w = ex.get_field(Tag::PixelXDimension, In::PRIMARY).and_then(|f| f.value.get_uint(0));
     let h = ex.get_field(Tag::PixelYDimension, In::PRIMARY).and_then(|f| f.value.get_uint(0));
@@ -354,33 +454,58 @@ fn embedded_thumbnail(bytes: &[u8]) -> Option<DynamicImage> {
 /// Formats the webview draws but we can't decode (SVG, AVIF) return the original path.
 #[tauri::command]
 async fn thumbnail(app: AppHandle, path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    slow(move || {
         let ext = ext_of(Path::new(&path));
+        let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
+        // Scrolling along a folder shouldn't download it.
+        if online_only(&meta) {
+            return Err("This file is only online.".into());
+        }
         if matches!(ext.as_str(), "svg" | "avif") {
             return Ok(path);
         }
-        let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
-        let out = cache_dir(&app, "thumbs")?.join(format!("{}.jpg", cache_key(&path, &meta, "t1")));
+        let out = cache_dir(&app, "thumbs")?.join(format!("{}.jpg", cache_key(&path, &meta, "t2")));
         if out.exists() {
+            used(&out, DAY * 30);
             return Ok(out.to_string_lossy().into_owned());
         }
-        // HEIC and RAW: from the converted copy (made once, and wanted anyway to view them).
-        let source = if is_heif(&ext) || is_raw(&ext) { viewable_path(&app, Path::new(&path))? } else { PathBuf::from(&path) };
-        let bytes = read_image(&source)?;
-        let is_jpeg = matches!(ext_of(&source).as_str(), "jpg" | "jpeg" | "jfif" | "jpe");
-        let img = match if is_jpeg { embedded_thumbnail(&bytes) } else { None } {
-            Some(t) => t,
-            None => decode_oriented(&bytes)?,
-        };
-        let t = img.thumbnail(240, 168);
-        let rgb = DynamicImage::ImageRgb8(flatten(&t)).to_rgb8();
+        let Picture { img, icc, .. } = glance(&app, Path::new(&path), &meta)?;
+        // Never made larger: a small icon stays sharp.
+        let t = if img.width() > 240 || img.height() > 168 { img.thumbnail(240, 168) } else { img };
         let mut jpg = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 82).encode_image(&rgb).map_err(|e| e.to_string())?;
+        pixels::encode(&DynamicImage::ImageRgb8(flatten(&t)), JpegEncoder::new_with_quality(&mut jpg, 82), icc.filter(|i| i.len() < 10_000), None)?;
         write_cache(&out, &jpg)?;
         Ok(out.to_string_lossy().into_owned())
     })
     .await
-    .map_err(|e| e.to_string())?
+}
+
+/// The picture for a thumbnail, from whatever is quickest to read.
+fn glance(app: &AppHandle, path: &Path, meta: &fs::Metadata) -> Result<Picture, String> {
+    let ext = ext_of(path);
+    let mut source = path.to_path_buf();
+    if is_heif(&ext) || is_raw(&ext) {
+        let made = converted(app, path, meta, "jpg")?;
+        if made.exists() {
+            source = made;
+        } else if is_heif(&ext) {
+            return wic::decode(path).map_err(|e| codec_error(&ext, e));
+        } else {
+            let bytes = read_image(path)?;
+            let jpeg = match rawpreview::small_jpeg(&bytes) {
+                Some(small) => turned(&bytes[small], rawpreview::orientation(&bytes))?,
+                None => raw_preview(path, &bytes)?,
+            };
+            return pixels::decode(&jpeg, pixels::GLANCED);
+        }
+    }
+    let bytes = read_image(&source)?;
+    if is_jpeg(&ext_of(&source)) {
+        if let Some(img) = embedded_thumbnail(&bytes) {
+            return Ok(Picture { img, icc: None, exif: None, room: pixels::Room::take(0) });
+        }
+    }
+    pixels::decode(&bytes, pixels::GLANCED)
 }
 
 /// Composites transparent pixels over the filmstrip's thumbnail grey so they don't turn black.
@@ -400,9 +525,13 @@ fn flatten(img: &DynamicImage) -> image::RgbImage {
 /// formats return their own path.
 #[tauri::command]
 async fn viewable(app: AppHandle, path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || viewable_path(&app, Path::new(&path)).map(|p| p.to_string_lossy().into_owned()))
+    slow(move || viewable_path(&app, Path::new(&path)).map(|p| p.to_string_lossy().into_owned()))
         .await
-        .map_err(|e| e.to_string())?
+}
+
+/// Where the copy of `path` the webview can draw is kept.
+fn converted(app: &AppHandle, path: &Path, meta: &fs::Metadata, kind: &str) -> Result<PathBuf, String> {
+    Ok(cache_dir(app, "converted")?.join(format!("{}.{kind}", cache_key(&path.to_string_lossy(), meta, "v4"))))
 }
 
 fn viewable_path(app: &AppHandle, path: &Path) -> Result<PathBuf, String> {
@@ -412,54 +541,53 @@ fn viewable_path(app: &AppHandle, path: &Path) -> Result<PathBuf, String> {
         e if is_heif(e) || is_raw(e) => "jpg",
         _ => return Ok(path.to_path_buf()),
     };
-    let meta = fs::metadata(path).map_err(|e| friendly(e, path))?;
-    let out = cache_dir(app, "converted")?.join(format!("{}.{kind}", cache_key(&path.to_string_lossy(), &meta, "v2")));
+    let meta = fs::metadata(path).map_err(|e| cant("open", e, path))?;
+    let out = converted(app, path, &meta, kind)?;
     if out.exists() {
+        used(&out, HOUR);
         return Ok(out);
     }
     let bytes: Vec<u8> = if kind == "png" {
-        let img = decode_oriented(&read_image(path)?)?;
-        let mut png = Cursor::new(Vec::new());
-        img.write_to(&mut png, ImageFormat::Png).map_err(|e| e.to_string())?;
-        png.into_inner()
+        let Picture { img, icc, room: _room, .. } = pixels::decode(&read_image(path)?, pixels::OPENED)?;
+        let mut png = Vec::new();
+        pixels::encode(&img, PngEncoder::new(&mut png), icc, None)?;
+        png
     } else if is_raw(&ext) {
-        raw_preview(path)?
+        raw_preview(path, &read_image(path)?)?
     } else {
-        jpeg_of(&wic::decode(path).map_err(|e| codec_error(&ext, e))?)?
+        jpeg_of(wic::decode(path).map_err(|e| codec_error(&ext, e))?)?
     };
     write_cache(&out, &bytes)?;
     Ok(out)
 }
 
-fn jpeg_of(img: &DynamicImage) -> Result<Vec<u8>, String> {
+fn jpeg_of(p: Picture) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92).encode_image(&img.to_rgb8()).map_err(|e| e.to_string())?;
+    pixels::encode(&DynamicImage::ImageRgb8(p.img.to_rgb8()), JpegEncoder::new_with_quality(&mut out, 92), p.icc, None)?;
     Ok(out)
 }
 
 /// The largest JPEG preview in a RAW file, turned the way the camera says. Falls back to Windows'
 /// Raw Image Extension when the file has no usable preview.
-fn raw_preview(path: &Path) -> Result<Vec<u8>, String> {
-    let bytes = read_image(path)?;
-    let found = rawpreview::largest_jpeg(&bytes).filter(|(w, h, _)| (*w).max(*h) >= 1000);
-    let Some((_, _, range)) = found else {
-        return jpeg_of(&wic::decode(path).map_err(|e| codec_error(&ext_of(path), e))?);
-    };
-    let jpeg = &bytes[range];
-    // The preview's own EXIF (if any) may not say how the camera was held; the RAW does.
-    match rawpreview::orientation(&bytes) {
-        Some(o) => Ok(orient::with_orientation(jpeg, o).map_or_else(
-            || {
-                let mut img = image::load_from_memory_with_format(jpeg, ImageFormat::Jpeg).map_err(|e| e.to_string())?;
-                if let Some(o) = image::metadata::Orientation::from_exif(o as u8) {
-                    img.apply_orientation(o);
-                }
-                jpeg_of(&img)
-            },
-            Ok,
-        )?),
-        None => Ok(jpeg.to_vec()),
+fn raw_preview(path: &Path, bytes: &[u8]) -> Result<Vec<u8>, String> {
+    match rawpreview::largest_jpeg(bytes).filter(|(w, h, _)| (*w).max(*h) >= 1000) {
+        Some((_, _, range)) => turned(&bytes[range], rawpreview::orientation(bytes)),
+        None => jpeg_of(wic::decode(path).map_err(|e| codec_error(&ext_of(path), e))?),
     }
+}
+
+/// A RAW file's preview, turned as the RAW says. The preview's own EXIF (if any) may not say how
+/// the camera was held.
+fn turned(jpeg: &[u8], o: Option<u16>) -> Result<Vec<u8>, String> {
+    let Some(o) = o else { return Ok(jpeg.to_vec()) };
+    if let Some(out) = orient::with_orientation(jpeg, o) {
+        return Ok(out);
+    }
+    let mut p = pixels::decode(jpeg, pixels::GLANCED)?;
+    if let Some(o) = image::metadata::Orientation::from_exif(o as u8) {
+        p.img.apply_orientation(o);
+    }
+    jpeg_of(p)
 }
 
 /// Explains a codec Windows doesn't have.
@@ -496,7 +624,7 @@ fn open_store(codec: String) -> Result<(), String> {
 fn write_cache(path: &Path, bytes: &[u8]) -> Result<(), String> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = path.with_extension(format!("{}.tmp", n));
+    let tmp = path.with_extension(format!("{}-{n}.tmp", std::process::id()));
     fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
     if let Err(e) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(&tmp);
@@ -508,45 +636,56 @@ fn write_cache(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// True for animated PNG (APNG) and WebP: rotating would keep only the first frame.
-fn is_animated(ext: &str, bytes: &[u8]) -> bool {
-    match ext {
-        // PNG: an acTL chunk before the image data.
-        "png" => {
-            let mut at = 8;
-            while at + 8 <= bytes.len() {
-                let len = u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize;
-                match &bytes[at + 4..at + 8] {
-                    b"acTL" => return true,
-                    b"IDAT" | b"IEND" => return false,
-                    _ => {}
-                }
-                at = match at.checked_add(12 + len) { Some(n) => n, None => return false };
-            }
-            false
+/// Writes next to the target, then puts the new file in its place, so a crash never leaves half a
+/// file. The file's created date, permissions and "from the internet" mark stay. With `replace`,
+/// a file that has gone meanwhile (moved or deleted) isn't made again.
+fn write_atomic(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
+    use std::io::Write;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // Through a link, the real file is changed and the link stays.
+    let linked = fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
+    let real = if linked { fs::canonicalize(path).map_err(|e| cant("save", e, path))? } else { path.to_path_buf() };
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = real.with_file_name(format!("~{}-{n}.gazou-tmp", std::process::id()));
+    let write = || {
+        let mut f = fs::File::create_new(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        drop(f);
+        match real.exists() {
+            true if swap(&real, &tmp) => Ok(()),
+            false if replace => Err(std::io::ErrorKind::NotFound.into()),
+            _ => fs::rename(&tmp, &real),
         }
-        // WebP: the extended header's animation flag.
-        "webp" => bytes.len() > 20 && &bytes[0..4] == b"RIFF" && &bytes[8..16] == b"WEBPVP8X" && bytes[20] & 0x02 != 0,
-        _ => false,
-    }
-}
-
-/// Writes next to the target and renames over it, so a crash never leaves half a file.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = path.with_extension(format!("{}.gazou-tmp", ext_of(path)));
-    fs::write(&tmp, bytes).map_err(|e| friendly(e, path))?;
-    fs::rename(&tmp, path).map_err(|e| {
+    };
+    write().map_err(|e| {
         let _ = fs::remove_file(&tmp);
-        friendly(e, path)
+        cant("save", e, path)
     })
 }
 
-fn friendly(e: std::io::Error, path: &Path) -> String {
+/// Puts `new` in `old`'s place, keeping what Windows knows about `old`. Not every drive can.
+#[cfg(windows)]
+fn swap(old: &Path, new: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{ReplaceFileW, REPLACEFILE_IGNORE_ACL_ERRORS, REPLACEFILE_IGNORE_MERGE_ERRORS};
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    let flags = REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS;
+    unsafe { ReplaceFileW(wide(old).as_ptr(), wide(new).as_ptr(), std::ptr::null(), flags, std::ptr::null(), std::ptr::null()) != 0 }
+}
+#[cfg(not(windows))]
+fn swap(_old: &Path, _new: &Path) -> bool {
+    false
+}
+
+/// "Can't open fox.png. …": what went wrong, in plain words. `what` is "open" or "save".
+fn cant(what: &str, e: std::io::Error, path: &Path) -> String {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     match e.kind() {
-        std::io::ErrorKind::PermissionDenied => format!("Can't save {name}. The file is read-only or in use."),
+        std::io::ErrorKind::PermissionDenied if what == "save" => format!("Can't save {name}. The file is read-only or in use."),
+        std::io::ErrorKind::PermissionDenied => format!("Can't open {name}. Windows didn't allow it, or another app is using it."),
         std::io::ErrorKind::NotFound => format!("{name} is no longer there."),
-        _ => format!("Can't save {name}. {e}"),
+        _ => format!("Can't {what} {name}. {e}"),
     }
 }
 
@@ -576,48 +715,57 @@ fn saved(path: &Path, lossless: bool) -> Result<Saved, String> {
 }
 
 /// Rotates the file on disk by quarter turns (positive = clockwise).
-/// JPEG: lossless, only the EXIF orientation changes. PNG/BMP/TIFF/WebP: pixels are
-/// rotated and re-encoded losslessly. GIF/SVG/AVIF/ICO: refused.
+/// JPEG and TIFF: only the orientation tag changes, so nothing in the file is lost. PNG/BMP/WebP:
+/// pixels are rotated and re-encoded losslessly. GIF/SVG/AVIF/ICO: refused.
 #[tauri::command]
 async fn rotate_file(path: String, turns: i32) -> Result<Saved, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    slow(move || {
         let p = PathBuf::from(&path);
         require_image(&p)?;
         let ext = ext_of(&p);
         let bytes = read_image(&p)?;
         let turns = turns.rem_euclid(4);
-        if matches!(ext.as_str(), "jpg" | "jpeg" | "jfif" | "jpe") {
-            match orient::rotate(&bytes, turns) {
-                Some(orient::Outcome::Patched(out)) => {
-                    write_atomic(&p, &out)?;
-                    return saved(&p, true);
-                }
-                Some(orient::Outcome::NeedsReencode) => {
-                    let img = rotate_pixels(decode_oriented(&bytes)?, turns);
-                    let mut out = Vec::new();
-                    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 95).encode_image(&img.to_rgb8()).map_err(|e| e.to_string())?;
-                    write_atomic(&p, &out)?;
-                    return saved(&p, false);
-                }
-                None => return Err("This JPEG looks damaged, so it wasn't changed.".into()),
-            }
-        }
-        let fmt = match ext.as_str() {
-            "png" | "bmp" | "dib" | "tif" | "tiff" | "webp" => format_for(&ext).unwrap(),
-            "gif" => return Err("Rotating GIFs isn't supported yet.".into()),
-            _ => return Err(format!("Rotating .{ext} files isn't supported.")),
+        let tagged = match ext.as_str() {
+            e if is_jpeg(e) => Some(orient::rotate(&bytes, turns)),
+            "tif" | "tiff" => Some(orient::turn_tiff(&bytes, |o| orient::compose(o, turns))),
+            _ => None,
         };
-        if is_animated(&ext, &bytes) {
-            return Err("Rotating animated images isn't supported yet.".into());
-        }
-        let img = rotate_pixels(decode_oriented(&bytes)?, turns);
-        let mut out = Cursor::new(Vec::new());
-        img.write_to(&mut out, fmt).map_err(|e| e.to_string())?;
-        write_atomic(&p, out.get_ref())?;
+        let out = match tagged {
+            Some(Some(out)) => out,
+            Some(None) => return Err("This file can't be rotated without losing part of it, so it wasn't changed.".into()),
+            None => {
+                match ext.as_str() {
+                    "png" | "bmp" | "dib" | "webp" => {}
+                    "gif" => return Err("Rotating GIFs isn't supported yet.".into()),
+                    _ => return Err(format!("Rotating .{ext} files isn't supported.")),
+                }
+                if pixels::holds_more(&ext, &bytes) {
+                    return Err("Rotating animated images isn't supported yet.".into());
+                }
+                let Picture { img, icc, exif, room: _room } = pixels::decode(&bytes, pixels::OPENED)?;
+                let img = rotate_pixels(img, turns);
+                let mut out = Vec::new();
+                match ext.as_str() {
+                    "png" => {
+                        pixels::encode(&img, PngEncoder::new(&mut out), None, None)?;
+                        pixels::keep_png_info(&bytes, out, turns % 2 == 1)
+                    }
+                    "webp" => {
+                        let exif = exif.and_then(|mut e| metadata::upright(&mut e).map(|_| e));
+                        pixels::encode(&img, WebPEncoder::new_lossless(&mut out), icc, exif)?;
+                        out
+                    }
+                    _ => {
+                        img.write_to(&mut Cursor::new(&mut out), ImageFormat::Bmp).map_err(|e| e.to_string())?;
+                        out
+                    }
+                }
+            }
+        };
+        write_atomic(&p, &out, true)?;
         saved(&p, true)
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 fn rotate_pixels(img: DynamicImage, turns: i32) -> DynamicImage {
@@ -655,7 +803,7 @@ fn percent_decode(s: &str) -> String {
 /// Saves encoded bytes from the editor (the canvas does the encoding, so what you see is what is saved).
 /// Formats the canvas can't encode (BMP, TIFF, ICO) arrive as PNG and are converted here.
 #[tauri::command]
-async fn save_image(app: AppHandle, request: Request<'_>) -> Result<Saved, String> {
+async fn save_image(request: Request<'_>) -> Result<Saved, String> {
     let path = header_path(&request)?;
     let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(percent_decode);
     // The file the edit started from, whose photo information (EXIF) the saved JPEG keeps.
@@ -663,20 +811,26 @@ async fn save_image(app: AppHandle, request: Request<'_>) -> Result<Saved, Strin
     let keep = metadata::Keep::parse(&header("meta").unwrap_or_default());
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("Expected image bytes".into()) };
     let data = data.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    slow(move || {
         let ext = ext_of(&path);
         if !SAVEABLE.contains(&ext.as_str()) {
             return Err("Gazou can't save that file type.".into());
         }
+        // Saving over an animation or a TIFF with pages would keep only the one picture.
+        if source.as_deref().is_some_and(|s| same_place(s, &path)) && matches!(ext.as_str(), "png" | "webp" | "tif" | "tiff") {
+            if read_image(&path).is_ok_and(|b| pixels::holds_more(&ext, &b)) {
+                return Err("This file holds more than one picture, and saving would keep only this one. Use Save as instead.".into());
+            }
+        }
         let bytes = match ext.as_str() {
             "bmp" | "dib" | "tif" | "tiff" | "ico" => {
-                let img = image::load_from_memory(&data).map_err(|e| e.to_string())?;
-                let img = if ext == "ico" { img.thumbnail(256, 256) } else { img };
+                let Picture { img, room: _room, .. } = pixels::decode(&data, pixels::OPENED)?;
+                let img = if ext == "ico" && img.width().max(img.height()) > 256 { img.thumbnail(256, 256) } else { img };
                 let mut out = Cursor::new(Vec::new());
                 img.write_to(&mut out, format_for(&ext).unwrap()).map_err(|e| e.to_string())?;
                 out.into_inner()
             }
-            "jpg" | "jpeg" | "jfif" | "jpe" => match source.as_deref().map(|s| source_exif(&app, s)) {
+            "jpg" | "jpeg" | "jfif" | "jpe" => match source.as_deref().map(source_exif) {
                 Some(exif) => {
                     let (w, h) = jpeg_size(&data).unwrap_or((0, 0));
                     metadata::carry(exif.as_deref(), data, keep, w, h)
@@ -685,18 +839,20 @@ async fn save_image(app: AppHandle, request: Request<'_>) -> Result<Saved, Strin
             },
             _ => data,
         };
-        write_atomic(&path, &bytes)?;
+        write_atomic(&path, &bytes, false)?;
         saved(&path, false)
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
-/// The EXIF block of the image at `p` (JPEG, HEIC, PNG, WebP or a RAW), if it has one.
-fn source_exif(app: &AppHandle, p: &Path) -> Option<Vec<u8>> {
-    let _ = app;
+/// The EXIF block of the image at `p` (JPEG, HEIC, PNG or WebP), if it has one. Not from a TIFF or
+/// a RAW: there the "EXIF" is the file itself, with the picture as it was before editing.
+fn source_exif(p: &Path) -> Option<Vec<u8>> {
     let ext = ext_of(p);
-    if matches!(ext.as_str(), "jpg" | "jpeg" | "jfif" | "jpe") {
+    if matches!(ext.as_str(), "tif" | "tiff") || is_raw(&ext) {
+        return None;
+    }
+    if is_jpeg(&ext) {
         let bytes = read_image(p).ok()?;
         return metadata::jpeg_exif(&bytes).map(<[u8]>::to_vec);
     }
@@ -704,7 +860,6 @@ fn source_exif(app: &AppHandle, p: &Path) -> Option<Vec<u8>> {
     let mut head = Vec::new();
     fs::File::open(p).ok()?.take(4 << 20).read_to_end(&mut head).ok()?;
     let ex = exif::Reader::new().read_from_container(&mut Cursor::new(&head)).ok()?;
-    // A TIFF-based RAW's "EXIF" is the whole file: rebuild nothing from it, keep only small blocks.
     (ex.buf().len() < 60_000).then(|| ex.buf().to_vec())
 }
 
@@ -724,17 +879,24 @@ fn jpeg_size(b: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
+/// "no-bin" when the drive has no Recycle Bin: nothing is deleted, and the page asks what to do.
 #[tauri::command]
-fn delete_to_trash(path: String) -> Result<(), String> {
+async fn delete_to_trash(path: String) -> Result<(), String> {
     require_image(Path::new(&path))?;
-    trash::delete(&path).map_err(|e| e.to_string())
+    alone(move || {
+        trash::delete(&path).map_err(|e| {
+            let e = e.to_string();
+            if e.contains("Recycle Bin is not available") { "no-bin".into() } else { e }
+        })
+    })
+    .await
 }
 
 /// Moves an image into `folder` (made if needed) and returns its new path. Never replaces a file:
 /// a name that's taken gets " (2)", " (3)"… Moves between drives copy, then remove the original.
 #[tauri::command]
 async fn move_to_folder(path: String, folder: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    slow(move || {
         let from = PathBuf::from(&path);
         require_image(&from)?;
         let dir = PathBuf::from(&folder);
@@ -743,7 +905,7 @@ async fn move_to_folder(path: String, folder: String) -> Result<String, String> 
         }
         fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make the folder {}: {e}", dir.display()))?;
         let to = free_name(&dir, &from)?;
-        if from.parent().map(|d| same_dir(d, &dir)).unwrap_or(false) && from.file_name() == to.file_name() {
+        if from.parent().map(|d| same_place(d, &dir)).unwrap_or(false) && from.file_name() == to.file_name() {
             return Ok(path);
         }
         match fs::rename(&from, &to) {
@@ -761,7 +923,6 @@ async fn move_to_folder(path: String, folder: String) -> Result<String, String> 
         Ok(to.to_string_lossy().into_owned())
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 fn move_error(e: std::io::Error, path: &Path) -> String {
@@ -773,7 +934,7 @@ fn move_error(e: std::io::Error, path: &Path) -> String {
     }
 }
 
-fn same_dir(a: &Path, b: &Path) -> bool {
+fn same_place(a: &Path, b: &Path) -> bool {
     let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().to_lowercase();
     real(a) == real(b)
 }
@@ -782,7 +943,7 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 fn free_name(dir: &Path, from: &Path) -> Result<PathBuf, String> {
     let name = from.file_name().ok_or("No file name")?;
     let first = dir.join(name);
-    if !first.exists() || from.parent().map(|d| same_dir(d, dir)).unwrap_or(false) {
+    if !first.exists() || from.parent().map(|d| same_place(d, dir)).unwrap_or(false) {
         return Ok(first);
     }
     let stem = from.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -792,8 +953,12 @@ fn free_name(dir: &Path, from: &Path) -> Result<PathBuf, String> {
 
 /// Puts the most recently deleted copy of `path` back from the Recycle Bin.
 #[tauri::command]
-fn restore_from_trash(path: String) -> Result<(), String> {
+async fn restore_from_trash(path: String) -> Result<(), String> {
     require_image(Path::new(&path))?;
+    alone(move || restore(path)).await
+}
+
+fn restore(path: String) -> Result<(), String> {
     #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
     {
         // Compare full, real paths: Gazou may have been given a short (8.3) or differently cased
@@ -818,7 +983,7 @@ fn restore_from_trash(path: String) -> Result<(), String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_permanently(path: String) -> Result<(), String> {
     require_image(Path::new(&path))?;
     fs::remove_file(&path).map_err(|e| e.to_string())
@@ -826,12 +991,11 @@ fn delete_permanently(path: String) -> Result<(), String> {
 
 #[tauri::command]
 async fn copy_image(app: AppHandle, path: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    slow(move || {
         let source = viewable_path(&app, Path::new(&path))?;
-        clipboard_image(decode_oriented(&read_image(&source)?)?)
+        clipboard_image(pixels::decode(&read_image(&source)?, pixels::OPENED)?.img)
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 fn clipboard_image(img: DynamicImage) -> Result<(), String> {
@@ -846,16 +1010,15 @@ fn clipboard_image(img: DynamicImage) -> Result<(), String> {
 async fn copy_png(request: Request<'_>) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("Expected image bytes".into()) };
     let data = data.clone();
-    tauri::async_runtime::spawn_blocking(move || clipboard_image(image::load_from_memory_with_format(&data, ImageFormat::Png).map_err(|e| e.to_string())?))
+    slow(move || clipboard_image(pixels::decode(&data, pixels::OPENED)?.img))
         .await
-        .map_err(|e| e.to_string())?
 }
 
 /// What Ctrl+V opens: an image file copied in File Explorer, or a copied picture (a screenshot,
 /// an image from a web page), saved as a PNG in Gazou's "Pasted" folder. None if neither.
 #[tauri::command]
 async fn paste_clipboard(app: AppHandle) -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    slow(move || {
         let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
         if let Ok(files) = cb.get().file_list() {
             if let Some(f) = files.into_iter().find(|f| is_image(f) && f.is_file()) {
@@ -869,11 +1032,10 @@ async fn paste_clipboard(app: AppHandle) -> Result<Option<String>, String> {
         let out = dir.join(format!("Pasted {}.png", local_stamp()));
         let mut png = Cursor::new(Vec::new());
         DynamicImage::ImageRgba8(rgba).write_to(&mut png, ImageFormat::Png).map_err(|e| e.to_string())?;
-        write_atomic(&out, png.get_ref())?;
+        write_atomic(&out, png.get_ref(), false)?;
         Ok(Some(out.to_string_lossy().into_owned()))
     })
     .await
-    .map_err(|e| e.to_string())?
 }
 
 fn pasted_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -956,9 +1118,41 @@ fn open_with(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn set_wallpaper(app: AppHandle, path: String) -> Result<(), String> {
-    // Windows draws JPEG, PNG, BMP and the like itself; others go through the converted copy.
-    let path = viewable_path(&app, Path::new(&path))?.to_string_lossy().into_owned();
+async fn set_wallpaper(app: AppHandle, path: String) -> Result<(), String> {
+    slow(move || {
+        // Windows draws JPEG, PNG, BMP and the like itself; others go through the converted copy.
+        let shown = viewable_path(&app, Path::new(&path))?;
+        if shown == Path::new(&path) {
+            return wallpaper(&path);
+        }
+        keep_wallpaper(&app, &ext_of(&shown), &fs::read(&shown).map_err(|e| e.to_string())?)
+    })
+    .await
+}
+
+/// For what neither Windows nor Gazou can read (SVG, AVIF): the picture as the page drew it.
+#[tauri::command]
+async fn set_wallpaper_png(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("Expected image bytes".into()) };
+    let data = data.clone();
+    slow(move || keep_wallpaper(&app, "png", &data)).await
+}
+
+/// Windows goes back to the file later, so it gets one that stays: the last one, until the next.
+fn keep_wallpaper(app: &AppHandle, ext: &str, bytes: &[u8]) -> Result<(), String> {
+    let dir = cache_dir(app, "wallpaper")?;
+    let before: Vec<PathBuf> = fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let out = dir.join(format!("{stamp}.{ext}"));
+    write_cache(&out, bytes)?;
+    wallpaper(&out.to_string_lossy())?;
+    for old in before.iter().filter(|p| **p != out) {
+        let _ = fs::remove_file(old);
+    }
+    Ok(())
+}
+
+fn wallpaper(path: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
@@ -978,6 +1172,7 @@ fn set_wallpaper(app: AppHandle, path: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    leave_folder();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(folderhost::Mapped::default())
@@ -1001,6 +1196,15 @@ pub fn run() {
             let win = builder.build()?;
             winstate::restore(&win);
             folderhost::start(&win);
+            let app = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(20)); // the photo comes first
+                for (sub, most, days) in [("converted", 1 << 30, 60), ("thumbs", 300 << 20, 180)] {
+                    if let Ok(dir) = cache_dir(&app, sub) {
+                        tidy(&dir, most, days);
+                    }
+                }
+            });
             Ok(())
         })
         .on_window_event(|win, event| match event {
@@ -1019,6 +1223,7 @@ pub fn run() {
             update::install_update,
             update::open_repo_page,
             launch_path,
+            wants_settings,
             launch_entry,
             list_folder,
             file_info,
@@ -1035,6 +1240,7 @@ pub fn run() {
             show_in_folder,
             open_with,
             set_wallpaper,
+            set_wallpaper_png,
             open_store,
             copy_png,
             paste_clipboard,
@@ -1054,26 +1260,62 @@ pub fn run() {
 }
 
 #[cfg(test)]
-mod animated_tests {
-    use super::is_animated;
-    fn png(chunks: &[&[u8; 4]]) -> Vec<u8> {
-        let mut v = vec![0x89, b'P', b'N', b'G', 13, 10, 0x1a, 10];
-        for c in chunks {
-            v.extend_from_slice(&0u32.to_be_bytes());
-            v.extend_from_slice(*c);
-            v.extend_from_slice(&[0; 4]);
-        }
-        v
+mod tests {
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("gazou-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
     }
+
     #[test]
-    fn finds_animation() {
-        assert!(is_animated("png", &png(&[b"IHDR", b"acTL", b"IDAT"])));
-        assert!(!is_animated("png", &png(&[b"IHDR", b"IDAT", b"acTL"])));
-        assert!(!is_animated("png", &png(&[b"IHDR"])));
-        let mut w = b"RIFF0000WEBPVP8X0000".to_vec();
-        w.extend_from_slice(&[0x02, 0, 0, 0]);
-        assert!(is_animated("webp", &w));
-        w[20] = 0x10;
-        assert!(!is_animated("webp", &w));
+    fn saving_keeps_the_created_date_and_never_brings_a_file_back() {
+        let d = folder("save");
+        let f = d.join("a.png");
+        fs::write(&f, b"old").unwrap();
+        let made = fs::metadata(&f).unwrap().created().unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        write_atomic(&f, b"new one", true).unwrap();
+        assert_eq!(fs::read(&f).unwrap(), b"new one");
+        assert_eq!(fs::metadata(&f).unwrap().created().unwrap(), made);
+        let gone = d.join("gone.png");
+        assert!(write_atomic(&gone, b"x", true).is_err());
+        assert!(!gone.exists());
+        write_atomic(&gone, b"x", false).unwrap();
+        // Read-only files are refused, and nothing is left behind.
+        let mut p = fs::metadata(&f).unwrap().permissions();
+        p.set_readonly(true);
+        fs::set_permissions(&f, p.clone()).unwrap();
+        assert!(write_atomic(&f, b"no", true).is_err());
+        assert_eq!(fs::read(&f).unwrap(), b"new one");
+        #[allow(clippy::permissions_set_readonly_false)]
+        p.set_readonly(false);
+        fs::set_permissions(&f, p).unwrap();
+        assert_eq!(fs::read_dir(&d).unwrap().count(), 2);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn tidy_removes_the_longest_unused() {
+        let d = folder("tidy");
+        for (name, days) in [("today", 0), ("week", 7), ("month", 30), ("year", 365)] {
+            let f = fs::File::create(d.join(name)).unwrap();
+            f.set_len(100).unwrap();
+            f.set_modified(SystemTime::now() - DAY * days).unwrap();
+        }
+        let left = || {
+            let mut v: Vec<_> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            v.sort();
+            v
+        };
+        tidy(&d, 1000, 60);
+        assert_eq!(left(), ["month", "today", "week"]);
+        tidy(&d, 200, 60);
+        assert_eq!(left(), ["today", "week"]);
+        tidy(&d, 0, 60);
+        assert_eq!(left(), ["today"]);
+        let _ = fs::remove_dir_all(&d);
     }
 }

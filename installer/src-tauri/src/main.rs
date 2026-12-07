@@ -10,6 +10,8 @@
 //! managers such as winget. The exit code is 0 on success.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod webview2;
+
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
@@ -69,6 +71,9 @@ fn start_menu_link() -> PathBuf {
 fn desktop_link() -> Option<PathBuf> {
     dirs::desktop_dir().map(|d| d.join("Gazou.lnk"))
 }
+
+/// Gazou's own licence and those of everything built into it.
+const LICENCES: &str = concat!(include_str!("../../../ADDITIONAL-TERMS.md"), "\n\n", include_str!("../../../LICENSE"), "\n\n", include_str!("../../../licenses/libraries.txt"));
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -195,6 +200,8 @@ fn do_install(app: &AppHandle, opts: InstallOpts) -> Result<(), String> {
             fs::copy(&me, &target).map_err(err("Couldn't add the uninstaller"))?;
         }
     }
+
+    let _ = fs::write(dir.join("Licences.txt"), LICENCES);
 
     // 2: register for image files and in Settings → Apps
     emit(2, 0.0);
@@ -373,8 +380,9 @@ fn remove_folder_later(state: &AppState) {
         // reappears (a reinstall started). The path goes in through an environment variable: cmd
         // expands %GAZOU_DIR% once and never re-expands a % inside the path itself.
         // Each "if" is in brackets: in cmd, "if x a & b" makes b part of the if too.
-        let script = "/c for /l %i in (1,1,60) do @(ping -n 2 127.0.0.1 >nul & (if exist \"%GAZOU_DIR%\\Gazou.exe\" exit) & rmdir /s /q \"%GAZOU_DIR%\" 2>nul & (if not exist \"%GAZOU_DIR%\" exit))";
-        let _ = Command::new("cmd")
+        let script = "/c for /l %i in (1,1,60) do @(%SystemRoot%\\System32\\ping.exe -n 2 127.0.0.1 >nul & (if exist \"%GAZOU_DIR%\\Gazou.exe\" exit) & rmdir /s /q \"%GAZOU_DIR%\" 2>nul & (if not exist \"%GAZOU_DIR%\" exit))";
+        let system = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from).join("System32");
+        let _ = Command::new(system.join("cmd.exe"))
             .env("GAZOU_DIR", &dir)
             .raw_arg(script)
             .current_dir(std::env::temp_dir())
@@ -383,7 +391,15 @@ fn remove_folder_later(state: &AppState) {
     }
 }
 
+#[link(name = "kernel32")]
+extern "system" {
+    fn SetDefaultDllDirectories(flags: u32) -> i32;
+}
+
 fn main() {
+    // A setup runs from Downloads, where anything can lie next to it. Windows parts only come from Windows.
+    const SYSTEM32: u32 = 0x800;
+    unsafe { SetDefaultDllDirectories(SYSTEM32) };
     let me = std::env::current_exe().ok();
     let named_uninstaller = me.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().eq_ignore_ascii_case(UNINSTALLER)).unwrap_or(false);
     let has = |flag: &str| std::env::args().any(|a| a == flag);
@@ -396,6 +412,10 @@ fn main() {
     };
 
     let silent = has("--silent") || has("/S") || has("/silent");
+    // Removing the app silently needs no window, so it doesn't need WebView2 either.
+    if !(silent && matches!(mode, Mode::Uninstall)) && !webview2::ensure("Gazou Setup", silent) && !silent {
+        std::process::exit(1);
+    }
 
     tauri::Builder::default()
         .manage(AppState { mode, cleanup: Mutex::new(None) })

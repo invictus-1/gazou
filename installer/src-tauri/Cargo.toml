@@ -3,7 +3,7 @@ name = "gazou-setup"
 version = "0.5.1"
 description = "Installs and removes Gazou"
 edition = "2021"
-license = "MIT"
+license = "GPL-3.0-only"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

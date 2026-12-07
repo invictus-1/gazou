@@ -3,7 +3,7 @@ name = "gazou"
 version = "0.5.1"
 description = "A fast, quiet image viewer"
 edition = "2021"
-license = "MIT"
+license = "GPL-3.0-only"
 
 [lib]
 name = "gazou_lib"
@@ -31,7 +31,7 @@ base64 = "0.22"
 rayon = "1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader"] }
 # The same versions Tauri's webview (wry) uses, for WebView2's folder mapping (folderhost.rs).
 webview2-com = "0.39"
 windows-core = "0.62"
@@ -56,7 +56,6 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
-panic = "abort"
 
 [profile.dev.package."*"]
 opt-level = 3

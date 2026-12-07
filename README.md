@@ -14,7 +14,7 @@ No ads, no account, no cloud, no waiting.
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0c0d0f?style=flat-square)
 ![Installer about 13 MB](https://img.shields.io/badge/installer-~13%20MB-0c0d0f?style=flat-square)
 ![No admin needed](https://img.shields.io/badge/no%20admin-needed-0c0d0f?style=flat-square)
-[![MIT license](https://img.shields.io/github/license/invictus-1/gazou?style=flat-square&color=0c0d0f)](LICENSE)
+[![GPLv3](https://img.shields.io/badge/license-GPLv3-0c0d0f?style=flat-square)](LICENSE)
 
 <img src="docs/screenshots/viewer.jpg" alt="Gazou showing a landscape photo, with the folder's other images in a filmstrip along the bottom" width="900" />
 
@@ -179,7 +179,8 @@ Updates are signed with a minisign key made by `tauri signer generate`. Its publ
 ### Layout
 
 - `src-tauri/src/lib.rs`: folder listing, thumbnails, rotation, saving, Recycle Bin, clipboard, Explorer and wallpaper commands
-- `src-tauri/src/orient.rs`: lossless JPEG rotation through the EXIF Orientation tag (with tests: `cargo test` in `src-tauri`)
+- `src-tauri/src/pixels.rs`: opens pictures within a memory limit, and keeps colour profiles and text when writing them back
+- `src-tauri/src/orient.rs`: lossless JPEG and TIFF rotation through the Orientation tag (with tests: `cargo test` in `src-tauri`)
 - `src-tauri/src/folderhost.rs`: serves local drives to the webview directly, and keeps the webview on Gazou's own pages
 - `src-tauri/src/winstate.rs`: remembers the window's size, place, maximized and fullscreen state
 - `src-tauri/src/update.rs`: update check, download, signature check and hand-off to the setup (`src/Updates.tsx` is its page)
@@ -200,4 +201,6 @@ Updates are signed with a minisign key made by `tauri signer generate`. Its publ
 
 ## License
 
-[MIT](LICENSE). The bundled IBM Plex fonts are under the SIL Open Font License.
+[GPLv3](LICENSE) with [additional terms](ADDITIONAL-TERMS.md). [What the installer includes](THIRD_PARTY.md). Versions up to 0.5.1 were MIT.
+
+Gazou is free. Use it, change it and share it. If you share it, include the source code, keep the credits, and don't pass it off as your own. This page is its only home: if you paid someone for it, the money didn't go to the people who made it.

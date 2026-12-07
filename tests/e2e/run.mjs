@@ -105,6 +105,7 @@ try {
   // Waits for a notice with this text; another one may still be showing.
   const toastSays = (re, ms = 8000) => until(async () => re.test(await toast()), ms);
   const until = async (fn, ms = 4000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await wait(100); } return v; };
+  const open04 = async () => { await ev("[...document.querySelectorAll('.gz-film .gz-thumb')].find(b => b.title === '04-still.png').click(); 1"); await until(async () => (await title()).includes('04-still')); await wait(700); };
   const imgRect = () => ev("(() => { const r = [...document.querySelectorAll('.gz-stage img.app-img')].pop()?.getBoundingClientRect(); return r && { x: r.x, y: r.y, w: r.width, h: r.height }; })()");
 
   await until(async () => (await imgSrc()).length > 0, 8000);
@@ -204,6 +205,26 @@ try {
   check('saves the marked-up JPEG', !!(await toastSays(/Saved 01-photo/)), await toast());
   const saved = fs.readFileSync(path.join(dir, '01-photo.jpg'));
   check('the saved JPEG keeps its photo information', saved.includes(Buffer.from('TestCam')) && (saved.includes(Buffer.from([0x25, 0x88])) || saved.includes(Buffer.from([0x88, 0x25]))));
+
+  // Blur hides what's under it in the saved file, and only there.
+  await open04();
+  await key('m'); await wait(300);
+  await ev("document.querySelector('[aria-label^=\"Blur\"]').click(); 1");
+  const rb = await imgRect();
+  await drag(rb.x + rb.w * 0.1, rb.y + rb.h * 0.1, rb.x + rb.w * 0.6, rb.y + rb.h * 0.6);
+  await wait(300); await key('Escape'); await wait(200);
+  // The detail (largest step between neighbouring pixels) in each half of the picture.
+  const detail = () => ev(`(async () => {
+    const i = new Image(); i.crossOrigin = 'anonymous'; i.src = [...document.querySelectorAll('.gz-stage img.app-img')].pop().src; await i.decode();
+    const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; const g = c.getContext('2d'); g.drawImage(i, 0, 0);
+    const steps = (x, y, w, h) => { const W = Math.round(c.width * w), d = g.getImageData(c.width * x, c.height * y, W, c.height * h).data; let m = 0; for (let p = 4; p < d.length; p += 4) if ((p / 4) % W) m = Math.max(m, Math.abs(d[p] - d[p - 4]), Math.abs(d[p + 1] - d[p - 3])); return m; };
+    return [steps(0.12, 0.12, 0.46, 0.46), steps(0.65, 0.1, 0.3, 0.8)].join();
+  })()`);
+  const sharp = await detail();
+  await key('s', ['ctrl']); await toastSays(/Saved 04-still/); await wait(1200);
+  const hidden = await detail();
+  check('blur hides what is under it in the saved file', Number(hidden.split(',')[0]) * 3 < Number(sharp.split(',')[0]) && hidden.split(',')[1] === sharp.split(',')[1], `${sharp} -> ${hidden}`);
+  await key('Home'); await until(async () => (await title()).includes('01-photo')); await wait(500);
 
   // Export dialog works out a file size.
   // The saved photo reloads first; Export opens once it's on screen again.

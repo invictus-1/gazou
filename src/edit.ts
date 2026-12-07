@@ -1,7 +1,7 @@
 // Pending edits: geometry (rotate, flip, crop), adjustments and markup, and how they are rendered
 // and saved. The on-screen preview and the saved file use the same maths, so what you see is what
 // is saved.
-import { drawMarks, geometryMatrix, Mark } from './marks';
+import { drawMarks, geometryMatrix, Mark, resize } from './marks';
 
 export type Adjust = { b: number; c: number; s: number; w: number };
 export type Rect = { x: number; y: number; w: number; h: number }; // normalised 0..1
@@ -98,26 +98,6 @@ export function render(src: HTMLImageElement, e: Edits): HTMLCanvasElement {
   }
   if (e.marks.length) drawMarks(canvas, e.marks, geometryMatrix(src.naturalWidth, src.naturalHeight, e, true).m);
   return canvas;
-}
-
-/** Scales down in halving steps, which looks much better than one big step. */
-function resize(c: HTMLCanvasElement, w: number, h: number): HTMLCanvasElement {
-  let cur = c;
-  while (cur.width / 2 >= w && cur.height / 2 >= h) {
-    const half = document.createElement('canvas');
-    half.width = Math.round(cur.width / 2); half.height = Math.round(cur.height / 2);
-    const g = half.getContext('2d')!;
-    g.imageSmoothingQuality = 'high';
-    g.drawImage(cur, 0, 0, half.width, half.height);
-    cur = half;
-  }
-  if (cur.width === w && cur.height === h) return cur;
-  const out = document.createElement('canvas');
-  out.width = w; out.height = h;
-  const g = out.getContext('2d')!;
-  g.imageSmoothingQuality = 'high';
-  g.drawImage(cur, 0, 0, w, h);
-  return out;
 }
 
 /** Renders the final image and encodes it for `targetExt`. */

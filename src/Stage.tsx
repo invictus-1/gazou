@@ -191,7 +191,8 @@ export function Stage(p: Props) {
 
 
   function onDoubleClick(e: React.MouseEvent) {
-    if (!shown || p.panLocked) return;
+    // Two quick clicks on a button are just that.
+    if (!shown || p.panLocked || (e.target as Element).closest('.app-topbar, .app-markbar')) return;
     if (p.zoom == null || Math.abs(scale - fit) < 0.001) zoomAt(1, e.clientX, e.clientY);
     else p.onZoom(null);
   }

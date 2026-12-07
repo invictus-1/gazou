@@ -266,7 +266,7 @@ export function SettingsDialog(p: {
           <Row label="Check for updates automatically" desc="Once a day, from Gazou's GitHub releases.">
             <Switch label="Check for updates automatically" checked={auto} onChange={(v) => { setAuto(v); setAutoUpdate(v); }} />
           </Row>
-          <Row label={`Gazou ${version}`}>
+          <Row label={`Gazou ${version}`} desc="Free and open source (GPLv3). If you paid for it, you were scammed.">
             <Button icon="download" onClick={p.onCheckUpdates}>Check now</Button>
           </Row>
         </section>

@@ -2,7 +2,7 @@
   "name": "gazou",
   "private": true,
   "version": "0.5.1",
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite",

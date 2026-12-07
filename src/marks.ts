@@ -21,7 +21,7 @@ export function markSize(tool: Tool, step: 0 | 1 | 2, imgW: number, imgH: number
   const k = [0.5, 1, 2][step];
   if (tool === 'text') return Math.round(u * [5, 8, 13][step]);
   if (tool === 'highlight') return u * 4 * k;
-  if (tool === 'blur') return u * 1.5 * (step + 1);
+  if (tool === 'blur') return u * 3 * (step + 1);
   return u * k;
 }
 
@@ -101,9 +101,24 @@ function isDark(hex: string) {
   return ((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114 < 90;
 }
 
+/** Scales down (a part of) a canvas in halving steps, which looks much better than one big step. */
+export function resize(c: HTMLCanvasElement, w: number, h: number, from = { x: 0, y: 0, w: c.width, h: c.height }): HTMLCanvasElement {
+  let cur = c, at = from;
+  for (;;) {
+    const nw = Math.max(w, Math.round(at.w / 2)), nh = Math.max(h, Math.round(at.h / 2));
+    const out = document.createElement('canvas');
+    out.width = nw; out.height = nh;
+    const g = out.getContext('2d')!;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(cur, at.x, at.y, at.w, at.h, 0, 0, nw, nh);
+    if (nw === w && nh === h) return out;
+    cur = out; at = { x: 0, y: 0, w: nw, h: nh };
+  }
+}
+
 /**
  * Draws marks onto the edited image's canvas: `m` maps original pixels to its pixels (from
- * geometryMatrix, then scaled when the canvas is smaller). Blur boxes blur whatever is under them.
+ * geometryMatrix, then scaled when the canvas is smaller). Blur boxes hide whatever is under them.
  */
 export function drawMarks(canvas: HTMLCanvasElement, marks: Mark[], m: DOMMatrix) {
   const g = canvas.getContext('2d')!;
@@ -111,16 +126,23 @@ export function drawMarks(canvas: HTMLCanvasElement, marks: Mark[], m: DOMMatrix
   for (const mk of marks) {
     g.save();
     if (mk.kind === 'blur') {
+      // Shrunk until each block is one pixel, then enlarged: the detail is gone from the file, not
+      // just smeared (a plain blur can be partly undone).
       const r = box(mk.a, mk.b);
-      const snap = document.createElement('canvas');
-      snap.width = canvas.width; snap.height = canvas.height;
-      snap.getContext('2d')!.drawImage(canvas, 0, 0);
-      g.setTransform(m);
-      g.beginPath(); g.rect(r.x, r.y, r.w, r.h); g.clip();
-      g.setTransform(1, 0, 0, 1, 0, 0);
-      g.filter = `blur(${mk.size * scale}px)`;
-      // Drawn a few times: one blur pass leaves text readable at small radii.
-      g.drawImage(snap, 0, 0); g.drawImage(snap, 0, 0);
+      const p = m.transformPoint(new DOMPoint(r.x, r.y)), q = m.transformPoint(new DOMPoint(r.x + r.w, r.y + r.h));
+      const x = Math.max(0, Math.floor(Math.min(p.x, q.x))), y = Math.max(0, Math.floor(Math.min(p.y, q.y)));
+      const w = Math.min(canvas.width, Math.ceil(Math.max(p.x, q.x))) - x, h = Math.min(canvas.height, Math.ceil(Math.max(p.y, q.y))) - y;
+      if (w > 0 && h > 0) {
+        const block = Math.max(1, mk.size * scale);
+        const small = resize(canvas, Math.max(1, Math.round(w / block)), Math.max(1, Math.round(h / block)), { x, y, w, h });
+        g.setTransform(1, 0, 0, 1, 0, 0); // the canvas may still be turned from drawing the photo
+        g.beginPath(); g.rect(x, y, w, h); g.clip();
+        g.clearRect(x, y, w, h);
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(small, x, y, w, h);
+        g.filter = `blur(${block / 2}px)`;
+        g.drawImage(small, x, y, w, h);
+      }
     } else if (mk.kind === 'text') {
       g.setTransform(m);
       g.font = TEXT_FONT.replace('{size}', String(mk.size));

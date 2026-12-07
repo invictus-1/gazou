@@ -60,26 +60,42 @@ fn jpeg_at(b: &[u8], start: usize) -> Option<(u32, u32, Range<usize>)> {
     }
 }
 
-/// The byte range of the largest embedded JPEG, and its size.
-pub fn largest_jpeg(b: &[u8]) -> Option<(u32, u32, Range<usize>)> {
-    let mut best: Option<(u32, u32, Range<usize>)> = None;
+/// Every embedded JPEG: its size and byte range. A preview's own EXIF thumbnail sits inside it and
+/// isn't counted.
+fn jpegs(b: &[u8]) -> Vec<(u32, u32, Range<usize>)> {
+    let mut all = Vec::new();
     let mut at = 0;
     while at + 3 <= b.len() {
         let Some(i) = b[at..].iter().position(|&x| x == 0xFF) else { break };
         let i = at + i;
         if b.get(i + 1) == Some(&0xD8) && b.get(i + 2) == Some(&0xFF) {
-            if let Some((w, h, r)) = jpeg_at(b, i) {
-                if best.as_ref().map_or(true, |(bw, bh, _)| (w as u64) * (h as u64) > (*bw as u64) * (*bh as u64)) {
-                    best = Some((w, h, r.clone()));
-                }
-                // A preview's own EXIF thumbnail sits inside it and is smaller: skip past it.
-                at = r.end;
+            if let Some(found) = jpeg_at(b, i) {
+                at = found.2.end;
+                all.push(found);
                 continue;
             }
         }
         at = i + 1;
     }
-    best
+    all
+}
+
+fn area(j: &(u32, u32, Range<usize>)) -> u64 {
+    j.0 as u64 * j.1 as u64
+}
+
+/// The byte range of the largest embedded JPEG, and its size.
+pub fn largest_jpeg(b: &[u8]) -> Option<(u32, u32, Range<usize>)> {
+    jpegs(b).into_iter().rev().max_by_key(area)
+}
+
+/// The smallest embedded JPEG that's still big enough for a thumbnail and has the same shape as the
+/// largest. (The tiniest ones often have black bars.)
+pub fn small_jpeg(b: &[u8]) -> Option<Range<usize>> {
+    let all = jpegs(b);
+    let shape = |j: &(u32, u32, Range<usize>)| j.0 as f32 / j.1 as f32;
+    let largest = all.iter().rev().max_by_key(|j| area(j)).filter(|j| j.0.max(j.1) >= 1000)?;
+    all.iter().filter(|j| j.0.max(j.1) >= 320 && (shape(j) / shape(largest) - 1.0).abs() < 0.03).min_by_key(|j| area(j)).map(|j| j.2.clone())
 }
 
 /// The Orientation tag of the TIFF structure at `t` (TIFF-based RAWs start with one; CR3 keeps
@@ -150,6 +166,12 @@ mod tests {
         assert_eq!((w, h), (6000, 4000));
         assert_eq!(r, at..at + big.len());
         assert_eq!(orientation(&file), Some(6));
+        assert_eq!(small_jpeg(&file), Some(r));
+        let middle = jpeg(1500, 1000);
+        let at = file.len();
+        file.extend_from_slice(&middle);
+        assert_eq!(small_jpeg(&file), Some(at..at + middle.len()));
+        assert_eq!(largest_jpeg(&file).unwrap().0, 6000);
     }
 
     #[test]

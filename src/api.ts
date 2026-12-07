@@ -42,6 +42,8 @@ export type Keep = 'all' | 'nolocation' | 'none';
 
 export const api = {
   launchPath: () => invoke<string | null>('launch_path'),
+  /** Started with --settings (the Seikatsu hub's Settings button). */
+  wantsSettings: () => invoke<boolean>('wants_settings'),
   listFolder: (path: string, sort?: Sort) => invoke<Folder>('list_folder', { path, sort }),
   fileInfo: (path: string) => invoke<Info>('file_info', { path }),
   thumbnail: (path: string) => invoke<string>('thumbnail', { path }),
@@ -59,6 +61,7 @@ export const api = {
   setRating: (path: string, rating: Rating) => invoke<void>('set_rating', { path, rating }),
   /** Starts dragging the file out to another app; resolves when it's dropped (true) or cancelled. */
   dragOut: (path: string) => invoke<boolean>('drag_out', { path }),
+  /** Fails with 'no-bin', deleting nothing, when the drive has no Recycle Bin. */
   deleteToTrash: (path: string) => invoke<void>('delete_to_trash', { path }),
   restoreFromTrash: (path: string) => invoke<void>('restore_from_trash', { path }),
   /** Moves an image into a folder (made if needed); returns its new path. */
@@ -69,6 +72,8 @@ export const api = {
   showInFolder: (path: string) => invoke<void>('show_in_folder', { path }),
   openWith: (path: string) => invoke<void>('open_with', { path }),
   setWallpaper: (path: string) => invoke<void>('set_wallpaper', { path }),
+  /** The same from a picture the page drew (PNG bytes). */
+  setWallpaperPng: (bytes: Uint8Array) => invoke<void>('set_wallpaper_png', bytes),
   checkUpdate: () => invoke<UpdateInfo>('check_update'),
   downloadUpdate: (url: string, name: string) => invoke<string>('download_update', { url, name }),
   installUpdate: (path: string) => invoke<void>('install_update', { path }),

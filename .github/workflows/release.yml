@@ -81,6 +81,8 @@ jobs:
           $p = Start-Process "Gazou Setup.exe" -ArgumentList "--silent" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Silent install exited with $($p.ExitCode)" }
           if (-not (Test-Path "$dir\Gazou.exe")) { throw "Gazou.exe wasn't installed" }
+          $want = (Get-Content package.json | ConvertFrom-Json).version
+          if ((Get-ItemProperty $key).DisplayVersion -ne $want) { throw "Windows lists $((Get-ItemProperty $key).DisplayVersion), not $want" }
           if (-not (Get-ItemProperty $key).QuietUninstallString) { throw "No quiet uninstall registered" }
           # Wait for the uninstaller alone and let go of it, as winget does. (Start-Process -Wait would
           # also wait for the clean-up it leaves behind, while keeping the uninstaller's exe in use.)

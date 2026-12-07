@@ -72,6 +72,39 @@ impl Tiff<'_> {
             _ => None,
         }
     }
+    /// Zeroes `len` bytes at `at`, or as many as there are.
+    fn wipe(&mut self, at: usize, len: usize) {
+        let end = at.saturating_add(len).min(self.d.len());
+        if let Some(v) = self.d.get_mut(at..end) {
+            v.fill(0);
+        }
+    }
+    /// Zeroes the small copies of the picture kept in the photo information: the thumbnail, and
+    /// previews some cameras put among their own notes. They show it as it was before editing.
+    fn wipe_pictures(&mut self, ifd1: usize) -> Option<()> {
+        if ifd1 != 0 && ifd1 < self.d.len() {
+            let entries = self.entries(ifd1)?;
+            let number = |t: &Self, tags: [u16; 2]| entries.iter().find(|(_, tag)| tags.contains(tag)).map(|(e, _)| (t.u16(e + 2), t.u32(e + 4), *e));
+            let value = |t: &Self, f: Option<(Option<u16>, Option<u32>, usize)>| match f? {
+                (Some(3), Some(1), e) => t.u16(e + 8).map(usize::from),
+                (Some(4), Some(1), e) => t.u32(e + 8).map(|v| v as usize),
+                _ => None,
+            };
+            // JPEG thumbnails (0x0201, 0x0202) or plain pixels (0x0111, 0x0117).
+            for (at, len) in [(0x0201, 0x0202), (0x0111, 0x0117)] {
+                let (from, size) = (number(self, [at, at]), number(self, [len, len]));
+                if from.is_some() {
+                    let (from, size) = (value(self, from)?, value(self, size)?);
+                    self.wipe(from, size);
+                }
+            }
+            self.wipe_ifd(ifd1)?;
+        }
+        while let Some((_, _, range)) = crate::rawpreview::largest_jpeg(self.d) {
+            self.wipe(range.start, range.len());
+        }
+        Some(())
+    }
     /// Zeroes an IFD's entries and the values they point to, and leaves it empty.
     fn wipe_ifd(&mut self, ifd: usize) -> Option<()> {
         for (e, _) in self.entries(ifd)? {
@@ -111,22 +144,37 @@ fn adjust(tiff: &mut [u8], keep: Keep, width: u32, height: u32) -> Option<()> {
             _ => {}
         }
     }
-    // No IFD1: its thumbnail shows the picture before editing.
-    t.set_u32(ifd0 + 2 + entries.len() * 12, 0)?;
+    let next = ifd0 + 2 + entries.len() * 12;
+    let ifd1 = t.u32(next)? as usize;
+    t.wipe_pictures(ifd1)?;
+    t.set_u32(next, 0)?;
     if let Some(ifd) = exif_ifd {
         for (e, tag) in t.entries(ifd).unwrap_or_default() {
             match tag {
                 0xA002 => { t.set_number(e, width); }
                 0xA003 => { t.set_number(e, height); }
+                // The editor writes sRGB, whatever the camera used.
+                0xA001 => { t.set_number(e, 1); }
                 _ => {}
             }
         }
     }
     if keep == Keep::NoLocation {
-        if let Some(e) = gps {
-            if let Some(ifd) = t.u32(e + 8) {
-                t.wipe_ifd(ifd as usize);
+        // Other notes that can say where a photo was taken: XMP, IPTC and Photoshop's.
+        for &(e, tag) in &entries {
+            if matches!(tag, 0x02BC | 0x83BB | 0x8649) {
+                let size = Tiff::type_size(t.u16(e + 2)?) * t.u32(e + 4)? as usize;
+                let at = if size > 4 { t.u32(e + 8)? as usize } else { e + 8 };
+                t.wipe(at, size);
             }
+        }
+        if entries.iter().filter(|(_, tag)| *tag == 0x8825).count() > 1 {
+            return None;
+        }
+        if let Some(e) = gps {
+            // If it can't be found and wiped, no photo information is kept at all.
+            let ifd = t.u32(e + 8)? as usize;
+            t.wipe_ifd(ifd)?;
             // Drop the pointer entry: move the later entries up and shorten the list.
             let n = entries.len();
             let end = ifd0 + 2 + n * 12;
@@ -137,6 +185,29 @@ fn adjust(tiff: &mut [u8], keep: Keep, width: u32, height: u32) -> Option<()> {
         }
     }
     Some(())
+}
+
+/// Photo information for pixels that have just been turned upright. The rest stays as it is.
+pub fn upright(tiff: &mut Vec<u8>) -> Option<()> {
+    *tiff = crate::orient::turn_tiff(tiff, |_| 1)?;
+    Some(())
+}
+
+/// Does this TIFF file have more pages, or Photoshop layers? If it can't be read, it might.
+pub fn more_than_one_page(file: &[u8]) -> bool {
+    let read = || {
+        let le = file.starts_with(b"II");
+        let n16 = |at: usize| file.get(at..at + 2).map(|b| if le { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) });
+        let n32 = |at: usize| file.get(at..at + 4).map(|b| if le { u32::from_le_bytes([b[0], b[1], b[2], b[3]]) } else { u32::from_be_bytes([b[0], b[1], b[2], b[3]]) });
+        if n16(2)? != 42 {
+            return None;
+        }
+        let ifd = n32(4)? as usize;
+        let count = n16(ifd)? as usize;
+        let layers = (0..count).any(|i| n16(ifd + 2 + i * 12) == Some(0x935C));
+        Some(layers || n32(ifd + 2 + count * 12)? != 0)
+    };
+    read().unwrap_or(true)
 }
 
 /// The EXIF block of a JPEG file (the TIFF data after "Exif\0\0"), if it has one.

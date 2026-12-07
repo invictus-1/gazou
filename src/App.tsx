@@ -26,7 +26,7 @@ import {
 type ToastState = { id: number; text: string; tone: 'success' | 'neutral' | 'danger'; icon?: Parameters<typeof Icon>[0]['name']; undo?: () => void; action?: { label: string; run: () => void } };
 type DialogState =
   | { kind: 'unsaved'; name: string; then: () => void }
-  | { kind: 'delete'; path: string }
+  | { kind: 'delete'; path: string; noBin?: boolean }
   | { kind: 'shortcuts' }
   | { kind: 'updates' }
   | { kind: 'settings' }
@@ -112,10 +112,17 @@ export default function App() {
   const [originalReady, setOriginalReady] = useState(0);
 
   // Rotation that is shown immediately and written to disk a moment later (several presses → one write).
-  const [visualTurns, setVisualTurns] = useState<{ path: string; turns: number; awaiting?: number } | null>(null);
+  // `turns`: all the turns asked for. `sent`: how many of them have gone to be written. `drawn`: how
+  // many the image on screen already has in it. `baked`: how many the written file has, whose
+  // version (`awaiting`) isn't on screen yet.
+  const [visualTurns, setVisualTurns] = useState<{ path: string; turns: number; sent: number; drawn: number; baked: number; awaiting?: number } | null>(null);
   const visualRef = useRef(visualTurns);
   visualRef.current = visualTurns;
   const rotateTimer = useRef<number>();
+  // Rotations are written one after another. Anything else that touches the file waits for them.
+  const writes = useRef<{ last: Promise<void>; running: number }>({ last: Promise.resolve(), running: 0 });
+  // Counts changes Gazou makes to the list, so a listing from before one isn't used after it.
+  const changes = useRef(0);
 
   const [edits, setEdits] = useState<Edits>(NO_EDITS);
   const history = useRef<{ undo: Edits[]; redo: Edits[]; lastKey: string; lastAt: number }>({ undo: [], redo: [], lastKey: '', lastAt: 0 });
@@ -147,6 +154,7 @@ export default function App() {
   const [recent, setRecent] = useState<string[]>(() => ls.get('recent', []));
   const [paths, setPaths] = useState<{ pasted: string; pictures: string | null }>({ pasted: '', pictures: null });
   useEffect(() => { api.appPaths().then(setPaths).catch(() => {}); }, []);
+  useEffect(() => { api.wantsSettings().then((y) => { if (y) setDialog({ kind: 'settings' }); }).catch(() => {}); }, []);
 
   const dirty = isDirty(edits);
   const path = current?.path ?? '';
@@ -175,7 +183,7 @@ export default function App() {
 
   /* ---------- opening ---------- */
   // Writes a rotation that is still waiting for its short delay (set further down).
-  const flushRotation = useRef<() => Promise<void> | void>(() => {});
+  const flushRotation = useRef<() => Promise<void>>(async () => {});
   // guard (further down) asks before unsaved edits are dropped; for handlers made once at mount.
   const guardRef = useRef<(then: () => void) => void>((then) => then());
   // The folder last opened, set as soon as it's opened (state only catches up on the next render).
@@ -185,13 +193,14 @@ export default function App() {
       const f = await listing;
       if (!f) return;
       if (!f.files.length) { say('No images in that folder.', 'danger'); return; }
-      flushRotation.current();
+      leaveImage();
       serveFolder(f);
       setAllFiles(f.files); setCurPath(f.files[f.index].path); setFolder(f.folder); setFilter('all');
       openedFolder.current = f.folder;
       setZoom(null); setEdits(NO_EDITS); setCropMode(false); setMarkTool(null); setCompare(null); setMenu(null);
       history.current = { undo: [], redo: [], lastKey: '', lastAt: 0 };
-      api.ratings(f.folder).then(setRatings, () => setRatings({}));
+      setRatings({});
+      api.ratings(f.folder).then((r) => { if (openedFolder.current === f.folder) setRatings(r); }, (e) => say(errText(e), 'danger'));
       // The Pasted working folder isn't worth listing under Recent.
       if (!paths.pasted || dirKey(f.folder) !== dirKey(paths.pasted)) {
         const r = [f.folder, ...ls.get<string[]>('recent', []).filter((x) => x.toLowerCase() !== f.folder.toLowerCase())].slice(0, 5);
@@ -207,9 +216,19 @@ export default function App() {
   const refreshList = useCallback(async () => {
     if (!folder) return;
     try {
-      const f = await api.listFolder(folder, sortRef.current);
+      let f: Folder, n: number;
+      do { n = changes.current; f = await api.listFolder(folder, sortRef.current); } while (n !== changes.current);
+      if (dirKey(openedFolder.current) !== dirKey(f.folder)) return; // another folder was opened meanwhile
       serveFolder(f);
-      setAllFiles(f.files);
+      setAllFiles((old) => {
+        const had = new Map(old.map((x) => [x.path, x]));
+        // Unchanged files keep their entry. (So does one whose version newVersion had to nudge on.)
+        const next = f.files.map((x) => {
+          const o = had.get(x.path);
+          return o && o.size === x.size && o.modified >= x.modified && o.modified - x.modified < 10 ? o : x;
+        });
+        return next.length === old.length && next.every((x, i) => x === old[i]) ? old : next;
+      });
     } catch { /* the folder may be gone; keep what we have */ }
   }, [folder]);
   useEffect(() => { refreshList(); }, [prefs.sortBy, prefs.sortDesc]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -349,7 +368,10 @@ export default function App() {
       original.current = s;
       setOriginalReady((n) => n + 1);
     }
-    setVisualTurns((v) => (v && v.awaiting != null && s && s.src === baseSrc && current && current.modified === v.awaiting ? null : v));
+    setVisualTurns((v) => {
+      if (!v || v.awaiting == null || !s || s.src !== baseSrc || !current || current.path !== v.path || current.modified !== v.awaiting) return v;
+      return v.turns === v.baked ? null : { ...v, drawn: v.baked, awaiting: undefined };
+    });
   }, [baseSrc, current]);
 
   /* ---------- edits with undo/redo ---------- */
@@ -359,7 +381,7 @@ export default function App() {
   pathRef.current = path;
   const screenTurns = () => {
     const v = visualRef.current;
-    return v && v.path === pathRef.current && v.awaiting == null && !canRotateOnDisk(v.path) ? v.turns : 0;
+    return v && v.path === pathRef.current && !canRotateOnDisk(v.path) ? v.turns : 0;
   };
   const applyEdit = useCallback((next: Edits | ((e: Edits) => Edits), key = 'step') => {
     const adopt = screenTurns();
@@ -398,8 +420,13 @@ export default function App() {
   }, [dirty, current]);
   guardRef.current = guard;
 
-  const moveTo = useCallback((p: string) => {
+  /** Writes a waiting rotation, and forgets how it looked on screen. */
+  const leaveImage = () => {
     flushRotation.current();
+    setVisualTurns((v) => (v && canRotateOnDisk(v.path) ? null : v));
+  };
+  const moveTo = useCallback((p: string) => {
+    leaveImage();
     setCurPath(p); setZoom(null); resetEdits(); setMenu(null);
   }, [resetEdits]);
   const goTo = useCallback((i: number) => {
@@ -416,30 +443,44 @@ export default function App() {
     const was = filesRef.current.find((f) => f.path === p)?.modified ?? 0;
     return saved.modified > was ? saved : { ...saved, modified: was + 1 };
   };
-  const commitRotation = useCallback(async (p: string, turns: number) => {
-    const t = ((turns % 4) + 4) % 4;
-    if (!t) { setVisualTurns((v) => (v?.path === p ? null : v)); return; }
-    try {
-      const saved = newVersion(p, await api.rotateFile(p, t));
+  /** Turns the file once any earlier rotation has been written. */
+  const writeRotation = useCallback((p: string, turns: number) => {
+    const w = writes.current;
+    w.running++;
+    const done = w.last.then(async () => {
+      const saved = newVersion(p, await api.rotateFile(p, turns));
+      changes.current++;
       setAllFiles((fs) => fs.map((f) => (f.path === p ? { ...f, modified: saved.modified, size: saved.size } : f)));
-      setVisualTurns((v) => (v?.path === p ? { ...v, awaiting: saved.modified } : v));
-      say(saved.lossless ? 'Rotated and saved' : 'Rotated and saved (re-encoded at high quality)', 'success', 'check', async () => {
-        try {
-          const back = newVersion(p, await api.rotateFile(p, 4 - t));
-          setAllFiles((fs) => fs.map((f) => (f.path === p ? { ...f, modified: back.modified, size: back.size } : f)));
-        } catch (e) { say(errText(e), 'danger'); }
-      });
+      return saved;
+    }).finally(() => { w.running--; });
+    w.last = done.then(() => {}, () => {});
+    return done;
+  }, []);
+  const commitRotation = useCallback(async () => {
+    const v = visualRef.current;
+    if (!v || !canRotateOnDisk(v.path)) return;
+    const p = v.path, upTo = v.turns;
+    const t = (((upTo - v.sent) % 4) + 4) % 4;
+    // Turned all the way round: nothing to write.
+    const next = t ? { ...v, sent: upTo } : v.sent === v.drawn ? null : { ...v, turns: v.sent };
+    visualRef.current = next; setVisualTurns(next);
+    if (!t) return;
+    try {
+      const saved = await writeRotation(p, t);
+      setVisualTurns((x) => (x?.path === p ? { ...x, baked: upTo, awaiting: saved.modified } : x));
+      say('Rotated and saved', 'success', 'check', () => { writeRotation(p, 4 - t).catch((e) => say(errText(e), 'danger')); });
     } catch (e) {
-      setVisualTurns((v) => (v?.path === p ? null : v));
+      setVisualTurns((x) => (x?.path === p ? null : x));
       say(errText(e), 'danger');
     }
-  }, [say]);
+  }, [say, writeRotation]);
 
-  flushRotation.current = () => {
-    if (rotateTimer.current && visualTurns && visualTurns.awaiting == null) {
+  flushRotation.current = async () => {
+    if (rotateTimer.current) {
       clearTimeout(rotateTimer.current); rotateTimer.current = undefined;
-      return commitRotation(visualTurns.path, visualTurns.turns);
+      await commitRotation();
     }
+    await writes.current.last;
   };
 
   const rotate = useCallback((d: 1 | -1) => {
@@ -453,16 +494,12 @@ export default function App() {
       return;
     }
     if (!onDisk) say(`Rotation isn't saved for ${ext(p).toUpperCase()} files.${canEdit(p) ? ' Save as… keeps a rotated copy.' : ''}`, 'neutral', 'info');
-    setVisualTurns((v) => {
-      const base = v && v.path === p && v.awaiting == null ? v.turns : 0;
-      return { path: p, turns: base + d };
-    });
+    const v = visualRef.current;
+    const next = v && v.path === p ? { ...v, turns: v.turns + d } : { path: p, turns: d, sent: 0, drawn: 0, baked: 0 };
+    visualRef.current = next; setVisualTurns(next);
     if (!onDisk) return;
     clearTimeout(rotateTimer.current);
-    rotateTimer.current = window.setTimeout(() => {
-      rotateTimer.current = undefined;
-      setVisualTurns((v) => { if (v && v.path === p && v.awaiting == null) commitRotation(p, v.turns); return v; });
-    }, 450);
+    rotateTimer.current = window.setTimeout(() => { rotateTimer.current = undefined; commitRotation(); }, 450);
   }, [current, dirty, cropMode, markTool, applyEdit, commitRotation, say, prefs.autoSaveRotation]);
 
   const flip = useCallback((axis: 'h' | 'v') => {
@@ -536,6 +573,8 @@ export default function App() {
   const doSave = useCallback(async (target?: string): Promise<boolean> => {
     const o = original.current;
     if (!current || !o) return false;
+    // The image on screen is from before the rotation: saving it would undo that.
+    if (canRotateOnDisk(path) && rotationBusy()) return false;
     const to = target ?? current.path;
     const toExt = ext(to);
     if (!saveableExt(toExt)) { say(`Can't save as .${toExt}. Choose JPEG, PNG, WebP, BMP or TIFF.`, 'danger'); return false; }
@@ -598,6 +637,7 @@ export default function App() {
 
   /* ---------- delete ---------- */
   const removeFromList = useCallback((p: string) => {
+    changes.current++;
     setAllFiles((fs) => fs.filter((f) => f.path !== p));
     if (p === curPath) {
       const i = files.findIndex((f) => f.path === p);
@@ -607,39 +647,66 @@ export default function App() {
     resetEdits(); setZoom(null);
   }, [files, curPath, resetEdits]);
 
-  const del = useCallback(async (p: string) => {
+  /** Forgets a file's pick and stars (another file may get its name later), and returns them. */
+  const dropRating = (p: string): Rating => {
+    const key = baseName(p).toLowerCase();
+    const before = ratings[key] ?? NO_RATING;
+    if (before.flag || before.stars) {
+      api.setRating(p, NO_RATING).catch(() => {});
+      setRatings((rs) => { const n = { ...rs }; delete n[key]; return n; });
+    }
+    return before;
+  };
+  const restore = async (p: string, before: Rating) => {
+    await api.restoreFromTrash(p);
+    if (before.flag || before.stars) await api.setRating(p, before).catch(() => {});
+  };
+  const del = async (p: string, done = 'Moved to Recycle Bin') => {
+    await flushRotation.current();
     try {
       await api.deleteToTrash(p);
+      const before = dropRating(p);
       removeFromList(p);
-      say('Moved to Recycle Bin', 'neutral', 'trash', async () => {
-        try { await api.restoreFromTrash(p); guardRef.current(() => openPath(p)); } catch (e) { say(errText(e), 'danger'); }
+      say(done, 'neutral', 'trash', async () => {
+        try { await restore(p, before); guardRef.current(() => openPath(p)); } catch (e) { say(errText(e), 'danger'); }
       });
-    } catch (e) { say(`Can't delete ${baseName(p)}. ${errText(e)}`, 'danger'); }
-  }, [removeFromList, openPath, say]);
+    } catch (e) {
+      if (e === 'no-bin') setDialog({ kind: 'delete', path: p, noBin: true });
+      else say(`Can't delete ${baseName(p)}. ${errText(e)}`, 'danger');
+    }
+  };
 
   const askDelete = () => { if (!current) return; if (prefs.confirmDelete) setDialog({ kind: 'trash', path: current.path }); else del(current.path); };
 
-  const delPermanently = useCallback(async (p: string) => {
-    try { await api.deletePermanently(p); removeFromList(p); say(`Deleted ${baseName(p)}`, 'neutral', 'trash'); }
+  const delPermanently = async (p: string) => {
+    await flushRotation.current();
+    try { await api.deletePermanently(p); dropRating(p); removeFromList(p); say(`Deleted ${baseName(p)}`, 'neutral', 'trash'); }
     catch (e) { say(errText(e), 'danger'); }
-  }, [removeFromList, say]);
+  };
 
   /** Moves every rejected image to the Recycle Bin, with one Undo for all of them. */
   const deleteRejects = async (list: string[]) => {
-    flushRotation.current();
-    const gone: string[] = [];
+    await flushRotation.current();
+    const gone: Array<[string, Rating]> = [];
     for (const p of list) {
-      try { await api.deleteToTrash(p); gone.push(p); } catch { /* in use or missing: left alone */ }
+      try { await api.deleteToTrash(p); gone.push([p, dropRating(p)]); } catch (e) {
+        if (e === 'no-bin') { say('This drive has no Recycle Bin, so the rejected images are still there.', 'danger'); break; }
+        // In use or missing: left alone.
+      }
     }
-    const left = new Set(gone);
+    if (!gone.length) return;
+    changes.current++;
+    const left = new Set(gone.map(([p]) => p));
     const stay = files.find((f) => !left.has(f.path) && f.path === curPath) ?? files.find((f) => !left.has(f.path));
     setAllFiles((fs) => fs.filter((f) => !left.has(f.path)));
     if (stay) setCurPath(stay.path);
     resetEdits(); setFilter('all');
     const failed = list.length - gone.length;
     say(`Moved ${gone.length} rejected image${gone.length === 1 ? '' : 's'} to the Recycle Bin${failed ? ` (${failed} couldn't be moved)` : ''}`, 'neutral', 'trash', async () => {
-      for (const p of gone) { try { await api.restoreFromTrash(p); } catch { /* already restored */ } }
+      for (const [p, before] of gone) { try { await restore(p, before); } catch { /* already restored */ } }
+      changes.current++;
       refreshList();
+      api.ratings(folder).then((r) => { if (openedFolder.current === folder) setRatings(r); }, () => {});
     });
   };
 
@@ -664,7 +731,7 @@ export default function App() {
   const flagFolder = (f: Entry, flag: 1 | 2) => (flag === 1 ? prefs.pickFolder : prefs.rejectFolder) || dirName(f.path) + '\\' + (flag === 1 ? 'Picks' : 'Rejects');
   /** Pick or Reject that moves the image into a folder, keeping its rating there. Undo moves it back. */
   const flagAndMove = async (f: Entry, flag: 1 | 2) => {
-    flushRotation.current();
+    await flushRotation.current();
     const before = ratingOf(f);
     const dest = flagFolder(f, flag);
     try {
@@ -685,26 +752,6 @@ export default function App() {
       });
     } catch (e) { say(errText(e), 'danger'); }
   };
-  /** Reject that sends the image straight to the Recycle Bin. Undo brings it back. */
-  const rejectToBin = async (f: Entry) => {
-    flushRotation.current();
-    const before = ratingOf(f);
-    try {
-      await api.deleteToTrash(f.path);
-      if (before.flag || before.stars) {
-        api.setRating(f.path, NO_RATING).catch(() => {});
-        setRatings((rs) => { const n = { ...rs }; delete n[f.name.toLowerCase()]; return n; });
-      }
-      removeFromList(f.path);
-      say('Rejected, moved to the Recycle Bin', 'neutral', 'trash', async () => {
-        try {
-          await api.restoreFromTrash(f.path);
-          if (before.flag || before.stars) await api.setRating(f.path, before).catch(() => {});
-          guardRef.current(() => openPath(f.path));
-        } catch (e) { say(errText(e), 'danger'); }
-      });
-    } catch (e) { say(`Can't move ${f.name} to the Recycle Bin. ${errText(e)}`, 'danger'); }
-  };
   const toggleFlag = (flag: 1 | 2) => {
     if (!current) return;
     const was = ratingOf(current).flag;
@@ -712,7 +759,7 @@ export default function App() {
       const action = flag === 1 ? prefs.pickAction : prefs.rejectAction;
       // Already in the default "Picks" / "Rejects" folder: just mark it.
       const inPlace = !(flag === 1 ? prefs.pickFolder : prefs.rejectFolder) && baseName(dirName(current.path)).toLowerCase() === (flag === 1 ? 'picks' : 'rejects');
-      if (action === 'recycle' && flag === 2) { guard(() => rejectToBin(current)); return; }
+      if (action === 'recycle' && flag === 2) { guard(() => del(current.path, 'Rejected, moved to the Recycle Bin')); return; }
       if (action === 'move' && !inPlace) { guard(() => flagAndMove(current, flag)); return; }
     }
     rate({ flag: was === flag ? 0 : flag }, was !== flag);
@@ -759,10 +806,10 @@ export default function App() {
     if (!current || !showingRef.current) return;
     try {
       const o = original.current;
-      if (edited && o) {
-        // What you see: edits and markup included.
+      // What you see: edits and markup included. AVIF and SVG only the page can draw.
+      if (o && (edited || ['avif', 'svg'].includes(ext(current.path)))) {
         await api.copyPng(await encode(o.el, savedEdits(), 'png'));
-        say('Copied the edited image', 'success', 'check');
+        say(edited ? 'Copied the edited image' : 'Copied image', 'success', 'check');
       } else {
         await api.copyImage(current.path); say('Copied image', 'success', 'check');
       }
@@ -781,7 +828,13 @@ export default function App() {
   }, [guard, openPath, say]);
   const setWallpaper = useCallback(async () => {
     if (!current || !showingRef.current) return;
-    try { await api.setWallpaper(current.path); say('Set as desktop background', 'success', 'check'); } catch (e) { say(errText(e), 'danger'); }
+    try {
+      const o = original.current;
+      // Windows may not read these itself.
+      if (o && ['avif', 'svg', 'webp'].includes(ext(current.path))) await api.setWallpaperPng(await encode(o.el, NO_EDITS, 'png'));
+      else await api.setWallpaper(current.path);
+      say('Set as desktop background', 'success', 'check');
+    } catch (e) { say(errText(e), 'danger'); }
   }, [current, say]);
   const dragOut = useCallback((p: string) => {
     draggingOut.current = true;
@@ -821,8 +874,16 @@ export default function App() {
     const t = window.setInterval(() => slideStep.current(1), prefs.slideshowSeconds * 1000);
     return () => clearInterval(t);
   }, [slideHeld, files.length, prefs.slideshowSeconds]);
-  const startSlideshow = () => { if (!files.length) return; guard(() => { resetEdits(); setCompare(null); setPicker(false); setSlideshow({ paused: false }); toggleFullscreen(true); }); };
-  const stopSlideshow = () => { setSlideshow(null); toggleFullscreen(false); };
+  // The screen stays on while it plays.
+  const playing = !!slideshow && !slideshow.paused;
+  useEffect(() => {
+    if (!playing) return;
+    const lock = navigator.wakeLock?.request('screen').catch(() => null);
+    return () => { lock?.then((l) => l?.release()).catch(() => {}); };
+  }, [playing]);
+  const wasFullscreen = useRef(false);
+  const startSlideshow = () => { if (!files.length) return; guard(() => { wasFullscreen.current = fullscreen; resetEdits(); setCompare(null); setPicker(false); setSlideshow({ paused: false }); toggleFullscreen(true); }); };
+  const stopSlideshow = () => { setSlideshow(null); toggleFullscreen(wasFullscreen.current); };
 
   /* ---------- info ---------- */
   useEffect(() => {
@@ -988,13 +1049,10 @@ export default function App() {
   useEffect(() => {
     const w = getCurrentWindow();
     const un = w.onCloseRequested(async (e) => {
-      if (rotateTimer.current) {
-        e.preventDefault();
-        try { await flushRotation.current(); } finally { w.destroy(); }
-        return;
-      }
-      if (!dirtyRef.current) return;
+      if (!dirtyRef.current && !rotateTimer.current && !writes.current.running) return;
       e.preventDefault();
+      await flushRotation.current();
+      if (!dirtyRef.current) { w.destroy(); return; }
       setDialog({ kind: 'unsaved', name: baseName(path), then: () => { dirtyRef.current = false; w.destroy(); } });
     });
     return () => { un.then((f) => f()); };
@@ -1012,7 +1070,7 @@ export default function App() {
   /* ---------- render ---------- */
   const transparent = ['png', 'webp', 'gif', 'svg', 'ico', 'avif'].includes(ext(path));
   const chromeHidden = fullscreen && idle;
-  const turnsShown = visualTurns && visualTurns.path === path ? visualTurns.turns : 0;
+  const turnsShown = visualTurns && visualTurns.path === path ? visualTurns.turns - visualTurns.drawn : 0;
   const setAdj = (key: keyof Adjust) => (v: number) => applyEdit((e) => ({ ...e, adj: { ...e.adj, [key]: v } }), 'adj-' + key);
 
   const toolbar = current && (
@@ -1075,7 +1133,7 @@ export default function App() {
               <IconButton icon="flip-horizontal" label="Flip horizontal" shortcut="H" active={edits.flipH} onClick={() => flip('h')} />
               <IconButton icon="flip-vertical" label="Flip vertical" shortcut="V" active={edits.flipV} onClick={() => flip('v')} />
             </div>
-            <p className="gz-caption">{dirty || !canRotateOnDisk(path) ? 'Rotation joins your other edits until you save.' : 'Rotation is saved straight away.'}</p>
+            <p className="gz-caption">{dirty || !canRotateOnDisk(path) || !prefs.autoSaveRotation ? 'Rotation joins your other edits until you save.' : 'Rotation is saved straight away.'}</p>
           </PanelSection>
           <PanelSection title="Crop" action={cropMode ? <Button variant="ghost" onClick={applyCrop}>Done <Kbd keys="Enter" /></Button>
             : <Button variant="ghost" icon="crop" onClick={startCrop}>{edits.crop ? 'Adjust crop' : 'Crop'}</Button>}>
@@ -1192,7 +1250,7 @@ export default function App() {
               {hint && <div className={'app-slideshow' + (chromeHidden && !picker ? ' app-hidden' : '')}><Icon name={picker ? 'eyedropper' : slideshow?.paused ? 'pause' : 'play'} />{hint}</div>}
             </Stage>
           )}
-          {current && film && !fullscreen && <Filmstrip files={files} index={index} onSelect={goTo} ratings={culling ? ratings : {}} onDragOut={dragOut} />}
+          {current && film && !fullscreen && <Filmstrip files={files} index={index} onSelect={goTo} ratings={culling ? ratings : undefined} onDragOut={dragOut} />}
         </div>
         {editPanel || infoPanel}
       </div>
@@ -1223,7 +1281,7 @@ export default function App() {
           <span className="gz-spacer" />
           <Button variant="ghost" autoFocus onClick={() => setDialog(null)}>Cancel</Button>
           <Button variant="danger" icon="trash" onClick={() => { const p = dialog.path; setDialog(null); delPermanently(p); }}>Delete permanently</Button>
-        </>}>It won't go to the Recycle Bin, and this can't be undone.</Dialog>
+        </>}>{dialog.noBin ? "This drive has no Recycle Bin, so this can't be undone." : "It won't go to the Recycle Bin, and this can't be undone."}</Dialog>
       )}
       {dialog?.kind === 'rejects' && (
         <Dialog title={`Move ${dialog.paths.length} rejected image${dialog.paths.length === 1 ? '' : 's'} to the Recycle Bin?`} onCancel={() => setDialog(null)} actions={<>
@@ -1237,7 +1295,7 @@ export default function App() {
           defaultDir={isPasted(current.path) && paths.pictures ? paths.pictures : dirName(current.path)}
           prefs={prefs} onPrefs={setPrefs} onExport={exportCopy} onClose={() => setDialog(null)} />
       )}
-      {dialog?.kind === 'updates' && <UpdatesDialog onClose={() => setDialog(null)} beforeInstall={guard} />}
+      {dialog?.kind === 'updates' && <UpdatesDialog onClose={() => setDialog(null)} beforeInstall={(then) => guard(() => { flushRotation.current().then(then); })} />}
       {dialog?.kind === 'settings' && (
         <SettingsDialog onClose={() => setDialog(null)} theme={theme} onTheme={setTheme} film={film} onFilm={setFilm}
           prefs={prefs} onPrefs={setPrefs} onCheckUpdates={() => setDialog({ kind: 'updates' })} />
