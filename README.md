@@ -11,8 +11,10 @@ No ads, no account, no cloud, no waiting.
 
 [![Download for Windows](https://img.shields.io/github/v/release/invictus-1/gazou?label=Download%20for%20Windows&style=for-the-badge&color=ff8a3d)](https://github.com/invictus-1/gazou/releases/latest)
 
+**Want the whole suite?** [Get Seikatsu](https://github.com/invictus-1/Seikatsu/releases/latest): one installer for every app, and it keeps them up to date.
+
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0c0d0f?style=flat-square)
-![Installer about 13 MB](https://img.shields.io/badge/installer-~13%20MB-0c0d0f?style=flat-square)
+![Installer about 20 MB](https://img.shields.io/badge/installer-~20%20MB-0c0d0f?style=flat-square)
 ![No admin needed](https://img.shields.io/badge/no%20admin-needed-0c0d0f?style=flat-square)
 [![GPLv3](https://img.shields.io/badge/license-GPLv3-0c0d0f?style=flat-square)](LICENSE)
 
@@ -31,23 +33,31 @@ No ads, no account, no cloud, no waiting.
 - ⭐ **Sort through a shoot.** Turn on Pick and reject, then pick (P) or reject (X), give stars, show only the keepers and compare two shots side by side. Picks and rejects can stay marked, move into folders, or (rejects) go straight to the Recycle Bin.
 - 📷 **HEIC and camera RAW.** iPhone photos and RAW files from Canon, Nikon, Sony, Fujifilm and others open like any JPEG.
 - 🎨 **Nine looks.** Dark, light, Midnight, True black (for OLED screens), Forest, Plum, Nightshade (black and violet), Paper and Rose, or simply match Windows.
-- 🪶 **Small and private.** One ~13 MB installer, no admin rights, no telemetry. The only network call is the optional update check to GitHub.
+- 🪶 **Small and private.** One ~20 MB installer, no admin rights, no telemetry. The only network call is the optional update check to GitHub.
 - 🔁 **Updates itself, safely.** One click installs the newest release from this page and reopens Gazou. Every update is signed, and Gazou checks the signature before it runs anything.
 
 ## A closer look
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/edit.jpg" alt="Edit panel with a crop box and brightness, contrast, saturation and warmth sliders" /></td>
-    <td width="50%"><img src="docs/screenshots/info.jpg" alt="Info panel showing size, dimensions, camera, lens and exposure" /></td>
+    <td width="50%"><img src="docs/screenshots/edit.jpg" alt="Edit panel with a crop box, markup and brightness, contrast, saturation and warmth sliders" /></td>
+    <td width="50%"><img src="docs/screenshots/info.jpg" alt="Info panel showing size, dimensions, camera, lens, exposure and a histogram" /></td>
   </tr>
   <tr>
     <td><b>Crop and adjust.</b> Free or fixed ratios (1:1, 4:3, 16:9), live sliders, Save or Save as. Leaving with unsaved edits asks first.</td>
-    <td><b>Know your photo.</b> Size, dimensions, camera, lens, aperture, shutter, ISO and when it was taken.</td>
+    <td><b>Know your photo.</b> Size, dimensions, camera, lens, aperture, shutter, ISO and when it was taken, with a histogram.</td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/themes.jpg" alt="Gazou in four of its themes: Midnight, Forest, Plum and Paper" /></td>
-    <td><img src="docs/screenshots/settings.jpg" alt="Settings with default viewer status, the theme picker and how Gazou opens" /></td>
+    <td><img src="docs/screenshots/markup.jpg" alt="Markup on a photo: a circle, an arrow, text and a pen line, with the tools along the bottom" /></td>
+    <td><img src="docs/screenshots/compare.jpg" alt="Two photos side by side, with picks, rejects and stars on the filmstrip" /></td>
+  </tr>
+  <tr>
+    <td><b>Mark it up.</b> Pen, highlighter, arrows, shapes, text and blur, then save it or copy it into a chat.</td>
+    <td><b>Pick the best one.</b> Compare two photos with zoom and pan kept in step, and give picks, rejects and stars.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/themes.jpg" alt="Gazou in its nine themes: Dark, Light, Midnight, True black, Forest, Plum, Nightshade, Paper and Rose" /></td>
+    <td><img src="docs/screenshots/settings.jpg" alt="Settings with default viewer status and the theme picker" /></td>
   </tr>
   <tr>
     <td><b>Make it yours.</b> Nine themes, from True black for OLED screens to warm Paper, or follow Windows' light and dark.</td>
@@ -71,6 +81,8 @@ No ads, no account, no cloud, no waiting.
 </div>
 
 Gazou appears in the Start menu, in **Open with**, and in **Settings → Apps**, where you can uninstall it like any other app.
+
+If your PC is missing WebView2, Setup offers to get it from Microsoft.
 
 For scripted installs, `Gazou-Setup-x.y.z.exe --silent` installs (or updates) with no window and makes no desktop shortcut; `"%LOCALAPPDATA%\Programs\Gazou\Uninstall Gazou.exe" --uninstall --silent` removes it again.
 
@@ -111,9 +123,9 @@ For scripted installs, `Gazou-Setup-x.y.z.exe --silent` installs (or updates) wi
 | **Culling** | Off until you turn on Pick and reject (Settings, or the Sort and filter menu). Pick, reject and 0–5 stars, shown on the filmstrip and kept by Gazou. Filter to picks, unflagged, rejects or a star rating; Pick and Reject can move on to the next photo. In Settings, choose what each does: just mark it, move it into a folder (a Picks or Rejects folder next to the photo, or one you choose), or for rejects, straight to the Recycle Bin. Every move has Undo. Or delete all marked rejects in one go. Compare two photos side by side with zoom and pan kept in step. |
 | **Markup** | Pen, highlighter, arrow, rectangle, ellipse, text, blur and eraser, eight colours, three sizes, Shift for straight lines and squares. Marks follow crops and rotations, and are saved into the image or copied with it. |
 | **Export** | A copy as JPEG, PNG or WebP, at a chosen quality and long edge (4K, 2560, 1920, 1280…), with its size shown before you save. Keep all photo information, everything but the location, or nothing. Saved JPEGs keep their camera details. |
-| **Rotate** | JPEG: only the EXIF orientation changes, pixels untouched. PNG, WebP, BMP, TIFF: rotated and re-encoded losslessly. Several presses become one write. Can be turned off in Settings. |
-| **Edit** | Flip, crop (free, original, 1:1, 4:3, 16:9), brightness, contrast, saturation, warmth. Never auto-saved. |
-| **Files** | Delete to Recycle Bin with Undo, Shift+Delete for permanent, copy image (with your edits), paste a picture or copied files, drag the photo out into another app, copy path, show in folder, open with, set as desktop background. |
+| **Rotate** | JPEG and TIFF: only the orientation tag changes, pixels untouched. PNG, WebP, BMP: rotated and re-encoded losslessly. Several presses become one write. Can be turned off in Settings. |
+| **Edit** | Flip, crop (free, original, 1:1, 4:3, 16:9), brightness, contrast, saturation, warmth. Never auto-saved. Saving over an animation or a TIFF with several pages is refused, since it would keep only one picture; Save as works. |
+| **Files** | Delete to Recycle Bin with Undo (on a drive without one, Gazou asks before deleting for good), Shift+Delete for permanent, copy image (with your edits), paste a picture or copied files, drag the photo out into another app, copy path, show in folder, open with, set as desktop background. |
 | **Tools** | Histogram, colour picker with a magnifier (copies the hex value), photo location in Info. |
 | **Window** | Opens maximized the first time, then the way you left it: same size and place, maximized or fullscreen. Or always maximized, or always fullscreen. Keep on top with Ctrl+T. |
 | **Settings** | Default viewer status and a shortcut to Windows' Default apps, theme (nine themes, or match Windows), how Gazou opens, filmstrip, enlarge small images, mouse wheel (zoom or next/previous), slideshow speed, pick and reject (on or off, and what Pick and Reject do), auto-save rotations, ask before deleting, automatic update checks. |
@@ -126,6 +138,12 @@ Rotating GIF, animated PNG/WebP, SVG, AVIF, ICO, HEIC and RAW is on screen only;
 Gazou never uploads your images or anything about them. Picks, rejects and stars are kept in Gazou's own data folder, not written into your files. It makes one kind of network request: asking GitHub for the latest release (once a day, or when you click **Check for updates**). Turn that off in Settings and Gazou works completely offline. Settings, window size and the thumbnail cache stay on your PC.
 
 ---
+
+## Part of the 生活 Suite
+
+<a href="https://github.com/invictus-1/Seikatsu/releases/latest"><img src="https://raw.githubusercontent.com/invictus-1/Seikatsu/main/docs/banner.svg" width="100%" alt="Seikatsu: one home for the whole suite"></a>
+
+Gazou is one of the apps in the 生活 Suite. [**Seikatsu**](https://github.com/invictus-1/Seikatsu/releases/latest) is the hub: pick the apps you want, install them together, and update them all from one window. [See the whole suite](https://github.com/invictus-1/Seikatsu).
 
 ## For developers
 
