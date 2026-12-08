@@ -9,7 +9,7 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const INSTALL_STEPS = [
   { label: 'Copying Gazou', until: 1, ms: 1300, detail: (i) => `${i.size_mb.toFixed(1)} MB` },
-  { label: 'Registering image types', until: 2, ms: 900, detail: () => '14 types' },
+  { label: 'Registering image types', until: 2, ms: 900, detail: () => '24 types' },
   { label: 'Adding shortcuts', until: 3, ms: 700 },
   { label: 'Finishing up', until: 4, ms: 600 },
 ];
