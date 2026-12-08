@@ -1,17 +1,10 @@
-# Builds Gazou Setup on Windows. Pushing a tag like v0.2.0 publishes it as a GitHub release,
-# which is where Gazou's "Check for updates" looks. Running it by hand just builds and keeps the exe.
-#
-# The build job can only read the repository: it runs npm and cargo, so it gets no token that
-# could change the repo or its releases, and no signing key. The sign job signs the installer with
-# the update key (Gazou refuses updates without a valid signature; see src-tauri/src/update.rs);
-# it can't write to the repo either. Only the small publish job, which runs no project code, may
-# write, and only to releases. Actions are pinned to exact commits, and dependencies come from the
-# committed lock files (npm ci, cargo --locked).
-name: Release
+# Builds Gazou Setup on a fresh Windows, drives the app and tries a silent install and uninstall.
+# Started by hand, before a release. It publishes nothing and has no key: releases are built and
+# signed on the maintainer's PC (scripts/release.mjs). Actions are pinned to exact commits, and
+# dependencies come from the committed lock files (npm ci, cargo --locked).
+name: Try the setup
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -40,13 +33,6 @@ jobs:
         with:
           workspaces: "src-tauri -> target"
           cache-on-failure: true
-
-      - name: Check the tag matches the version
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: pwsh
-        run: |
-          $v = (Get-Content package.json | ConvertFrom-Json).version
-          if ("v$v" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME doesn't match package.json version $v. Use npm run release." }
 
       - run: npm ci
 
@@ -118,52 +104,3 @@ jobs:
           name: gazou-setup
           path: Gazou-Setup-*.exe
           if-no-files-found: error
-
-  sign:
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: gazou-setup
-
-      - name: Sign the installer
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          VERSION: ${{ needs.build.outputs.version }}
-        run: |
-          npx --yes @tauri-apps/cli@2.13.0 signer sign "Gazou-Setup-$VERSION.exe"
-          test -s "Gazou-Setup-$VERSION.exe.sig"
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: gazou-signed
-          path: Gazou-Setup-*.exe*
-          if-no-files-found: error
-
-  publish:
-    needs: [build, sign]
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: gazou-signed
-
-      - name: Publish the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.build.outputs.version }}
-        run: |
-          file="Gazou-Setup-$VERSION.exe"
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" "$file" "$file.sig" --clobber
-          else
-            gh release create "$TAG" "$file" "$file.sig" --title "Gazou $VERSION" --generate-notes
-          fi

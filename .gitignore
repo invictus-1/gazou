@@ -11,7 +11,7 @@ src-tauri/icons/ios/
 
 # built installers (published as GitHub release files instead)
 Gazou Setup.exe
-Gazou-Setup-*.exe
+Gazou-Setup-*.exe*
 
 # local tooling
 .claude/

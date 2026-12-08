@@ -1,10 +1,15 @@
-// Usage: npm run release -- 0.2.0
-// Sets the version everywhere it lives, commits, tags v0.2.0 and pushes. GitHub Actions then builds
-// Gazou Setup and publishes it as a release, and installed copies of Gazou offer it as an update.
+// Usage, in this order:
+//   npm run release -- 0.2.0             sets the version, builds Gazou Setup here and commits
+//   (sign Gazou-Setup-0.2.0.exe with the suite's key, which makes Gazou-Setup-0.2.0.exe.sig)
+//   npm run release -- 0.2.0 notes.md    tags, pushes and publishes both files as a release
+// GitHub only runs the tests. Nothing there can sign, so getting into the account isn't enough to
+// make an update that installed copies accept.
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
+import { homedir } from 'node:os';
 
-const version = process.argv[2];
+const [version, notes] = process.argv.slice(2);
+const setup = `Gazou-Setup-${version}.exe`;
 if (!/^\d+\.\d+\.\d+$/.test(version ?? '')) {
   console.error('Usage: npm run release -- <major.minor.patch>, for example: npm run release -- 0.2.0');
   process.exit(1);
@@ -18,6 +23,23 @@ if (out('git status --porcelain')) {
 }
 if (out(`git tag --list v${version}`)) {
   console.error(`v${version} already exists.`);
+  process.exit(1);
+}
+
+if (notes) {
+  if (!fs.existsSync(setup + '.sig') || fs.statSync(setup + '.sig').mtimeMs < fs.statSync(setup).mtimeMs) {
+    console.error(`${setup} isn't signed yet.`);
+    process.exit(1);
+  }
+  run(`git tag v${version}`);
+  run(`git push origin main v${version}`);
+  run(`gh release create v${version} "${setup}" "${setup}.sig" --verify-tag --latest --title "Gazou ${version}" --notes-file "${notes}"`);
+  process.exit(0);
+}
+// Vite doesn't empty a folder whose path holds Japanese letters (seen with Node 24), and everything
+// left in dist gets packed into the app.
+if (fs.existsSync('dist')) {
+  console.error('Move the dist folder away first: old page files in it would be packed into Gazou.');
   process.exit(1);
 }
 
@@ -41,9 +63,17 @@ run(`npm install --package-lock-only --ignore-scripts --no-audit --no-fund`);
 run('cargo update --workspace --manifest-path src-tauri/Cargo.toml');
 run('cargo update --workspace --manifest-path installer/src-tauri/Cargo.toml');
 
+// Without this, the programs would carry this PC's user name in their build paths.
+execSync('npm run setup', { stdio: 'inherit', env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: `--remap-path-prefix=${homedir()}=.` } });
+for (const file of ['src-tauri/target/release/gazou.exe', 'Gazou Setup.exe']) {
+  const text = fs.readFileSync(file, 'latin1').replace(/[\\/]+/g, '/').toLowerCase();
+  if (text.includes(homedir().replace(/[\\/]+/g, '/').toLowerCase())) {
+    console.error(`${file} contains ${homedir()}.`);
+    process.exit(1);
+  }
+}
+fs.copyFileSync('Gazou Setup.exe', setup);
+
 run('git add -A');
 run(`git commit -m "Release v${version}"`);
-run(`git tag v${version}`);
-run('git push');
-run(`git push origin v${version}`);
-console.log(`\nPushed v${version}. GitHub Actions is building the installer:\n  https://github.com/invictus-1/gazou/actions`);
+console.log(`\nBuilt ${setup}. Test it, sign it, then run this again with the release notes.`);

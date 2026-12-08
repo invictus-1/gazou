@@ -86,7 +86,7 @@ If your PC is missing WebView2, Setup offers to get it from Microsoft.
 
 For scripted installs, `Gazou-Setup-x.y.z.exe --silent` installs (or updates) with no window and makes no desktop shortcut; `"%LOCALAPPDATA%\Programs\Gazou\Uninstall Gazou.exe" --uninstall --silent` removes it again.
 
-> Windows SmartScreen may warn about a new, unsigned app. Click **More info → Run anyway**. The installer is built from this repository by GitHub Actions; see [`.github/workflows/release.yml`](.github/workflows/release.yml).
+> Windows SmartScreen may warn about a new, unsigned app. Click **More info → Run anyway**. Every release is built from this repository.
 
 ## Keyboard
 
@@ -190,9 +190,9 @@ To preview the setup screens in a browser without installing anything, serve the
 npm run release -- 0.2.0
 ```
 
-This sets the version in every file that has one, commits, tags `v0.2.0` and pushes. GitHub Actions then builds Gazou Setup on Windows, signs it, and publishes it as release `v0.2.0` with `Gazou-Setup-0.2.0.exe` and its signature `Gazou-Setup-0.2.0.exe.sig` attached.
+This sets the version in every file that has one, builds `Gazou-Setup-0.2.0.exe` and commits. Once that file is tested and signed, the same command with a file of release notes after the version tags, pushes and publishes it.
 
-Updates are signed with a minisign key made by `tauri signer generate`. Its public half is `src-tauri/update-key.pub`, built into Gazou. 0.6.2 is the last release GitHub signs, with the old key in the repository secrets. Later ones are signed on the maintainer's PC with the suite's key, so getting into the GitHub account isn't enough to make a fake update. Gazou won't install an update whose signature doesn't match, so keep a backup of the private key: without it, installed copies can't be updated in place. The release notes are generated from the commits; edit them on GitHub if you like, since Gazou shows them on its update page.
+Updates are signed with the suite's minisign key, which stays on the maintainer's PC, so getting into the GitHub account isn't enough to make a fake update. Its public half is `src-tauri/update-key.pub`, built into Gazou. (Gazou 0.6.1 and older expect the old key. 0.6.2, the last release signed with it, moves them over.) Gazou won't install an update whose signature doesn't match, so keep a backup of the private key: without it, installed copies can't be updated in place.
 
 ### Layout
 
