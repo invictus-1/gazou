@@ -152,6 +152,12 @@ fn wants_settings() -> bool {
     launch().settings
 }
 
+/// A program of Windows' own, by its whole path, so nothing else with its name is started.
+#[cfg(windows)]
+pub fn windows_exe(name: &str) -> PathBuf {
+    std::env::var_os("SystemRoot").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| r"C:\Windows".into()).join(name)
+}
+
 /// Windows starts Gazou in the photo's folder. Staying there would keep that folder from being
 /// renamed or deleted, and Windows would look in it for program files (DLLs).
 fn leave_folder() {
@@ -612,7 +618,7 @@ fn open_store(codec: String) -> Result<(), String> {
         "raw" => "9NCTDW2W1BH8",
         _ => return Err("Unknown codec".into()),
     };
-    std::process::Command::new("rundll32")
+    std::process::Command::new(windows_exe(r"System32\rundll32.exe"))
         .args(["url.dll,FileProtocolHandler", &format!("ms-windows-store://pdp/?ProductId={id}")])
         .spawn()
         .map(|_| ())
@@ -1094,7 +1100,7 @@ fn show_in_folder(path: String) -> Result<(), String> {
         if path.contains('"') {
             return Err("Not a valid path".into());
         }
-        std::process::Command::new("explorer").raw_arg(format!("/select,\"{}\"", path)).spawn().map_err(|e| e.to_string())?;
+        std::process::Command::new(windows_exe("explorer.exe")).raw_arg(format!("/select,\"{}\"", path)).spawn().map_err(|e| e.to_string())?;
     }
     #[cfg(not(windows))]
     {
@@ -1108,7 +1114,7 @@ fn open_with(path: String) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        std::process::Command::new("rundll32.exe").raw_arg(format!("shell32.dll,OpenAs_RunDLL {}", path)).spawn().map_err(|e| e.to_string())?;
+        std::process::Command::new(windows_exe(r"System32\rundll32.exe")).raw_arg(format!("shell32.dll,OpenAs_RunDLL {}", path)).spawn().map_err(|e| e.to_string())?;
     }
     #[cfg(not(windows))]
     {

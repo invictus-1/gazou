@@ -5,9 +5,10 @@
 //! this repo's release downloads), and `install_update` runs it with `--update`, which waits for
 //! Gazou to close, installs over it and reopens it.
 //!
-//! Every release's setup is signed in CI (a minisign signature, `<file>.sig`, made with the private
-//! key held in the repo's secrets), and Gazou runs a download only if that signature matches the
-//! public key built in here, so a file swapped on the release page is refused.
+//! Every release's setup is signed (a minisign signature, `<file>.sig`), and Gazou runs a download only
+//! if that signature matches the public key built in here, so a file swapped on the release page is
+//! refused. Since 0.6.2 that is the suite's key, which never leaves the maintainer's PC. 0.6.2 itself is
+//! the last one signed in CI with the old key, so that older copies accept it.
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -318,7 +319,7 @@ fn repo_page(url: &str) -> Option<String> {
 #[tauri::command]
 pub fn open_repo_page(url: String) -> Result<(), String> {
     let url = repo_page(&url).ok_or("Not a Gazou page.")?;
-    Command::new("rundll32")
+    Command::new(crate::windows_exe(r"System32\rundll32.exe"))
         .args(["url.dll,FileProtocolHandler", &url])
         .spawn()
         .map(|_| ())

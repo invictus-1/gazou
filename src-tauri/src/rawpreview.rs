@@ -7,52 +7,57 @@
 use std::ops::Range;
 
 /// Width, height and byte range of the JPEG starting at `start` (at an SOI marker), if it parses.
-fn jpeg_at(b: &[u8], start: usize) -> Option<(u32, u32, Range<usize>)> {
+/// `pos` is how far it looked.
+fn jpeg_at(b: &[u8], start: usize, pos: &mut usize) -> Option<(u32, u32, Range<usize>)> {
     let be16 = |at: usize| -> Option<usize> { Some(u16::from_be_bytes([*b.get(at)?, *b.get(at + 1)?]) as usize) };
-    let mut pos = start + 2;
+    *pos = start + 2;
     let mut size = None;
     loop {
         // Markers may be padded with extra 0xFF bytes.
-        while b.get(pos) == Some(&0xFF) && b.get(pos + 1) == Some(&0xFF) {
-            pos += 1;
+        while b.get(*pos) == Some(&0xFF) && b.get(*pos + 1) == Some(&0xFF) {
+            *pos += 1;
         }
-        if *b.get(pos)? != 0xFF {
+        if *b.get(*pos)? != 0xFF {
             return None;
         }
-        let m = *b.get(pos + 1)?;
+        let m = *b.get(*pos + 1)?;
         match m {
-            0xD9 => return size.map(|(w, h)| (w, h, start..pos + 2)),
+            0xD9 => return size.map(|(w, h)| (w, h, start..*pos + 2)),
             0xD0..=0xD7 | 0x01 => {
-                pos += 2;
+                *pos += 2;
                 continue;
             }
             _ => {}
         }
-        let len = be16(pos + 2)?;
+        let len = be16(*pos + 2)?;
         if len < 2 {
             return None;
         }
         // SOF0..SOF15, except DHT (C4), JPG (C8) and DAC (CC).
         if (0xC0..=0xCF).contains(&m) && !matches!(m, 0xC4 | 0xC8 | 0xCC) {
-            let h = be16(pos + 5)? as u32;
-            let w = be16(pos + 7)? as u32;
+            let h = be16(*pos + 5)? as u32;
+            let w = be16(*pos + 7)? as u32;
             if w == 0 || h == 0 {
                 return None;
             }
             size = Some((w, h));
         }
-        pos += 2 + len;
+        *pos += 2 + len;
         if m == 0xDA {
             // Entropy-coded data runs to the next marker that isn't a stuffed byte or a restart.
             loop {
-                let at = pos + b.get(pos..)?.iter().position(|&x| x == 0xFF)?;
+                let Some(at) = b.get(*pos..)?.iter().position(|&x| x == 0xFF) else {
+                    *pos = b.len();
+                    return None;
+                };
+                let at = *pos + at;
+                *pos = at;
                 let next = *b.get(at + 1)?;
                 if next == 0 || (0xD0..=0xD7).contains(&next) {
-                    pos = at + 2;
+                    *pos = at + 2;
                 } else if next == 0xFF {
-                    pos = at + 1;
+                    *pos = at + 1;
                 } else {
-                    pos = at;
                     break;
                 }
             }
@@ -65,15 +70,19 @@ fn jpeg_at(b: &[u8], start: usize) -> Option<(u32, u32, Range<usize>)> {
 fn jpegs(b: &[u8]) -> Vec<(u32, u32, Range<usize>)> {
     let mut all = Vec::new();
     let mut at = 0;
-    while at + 3 <= b.len() {
+    // A crafted file can have thousands of starts that each lead through the whole file.
+    let mut wasted = 0;
+    while at + 3 <= b.len() && wasted <= b.len().saturating_mul(8) {
         let Some(i) = b[at..].iter().position(|&x| x == 0xFF) else { break };
         let i = at + i;
         if b.get(i + 1) == Some(&0xD8) && b.get(i + 2) == Some(&0xFF) {
-            if let Some(found) = jpeg_at(b, i) {
+            let mut end = i;
+            if let Some(found) = jpeg_at(b, i, &mut end) {
                 at = found.2.end;
                 all.push(found);
                 continue;
             }
+            wasted += end - i;
         }
         at = i + 1;
     }
@@ -172,6 +181,24 @@ mod tests {
         file.extend_from_slice(&middle);
         assert_eq!(small_jpeg(&file), Some(at..at + middle.len()));
         assert_eq!(largest_jpeg(&file).unwrap().0, 6000);
+    }
+
+    /// 8,000 starts that all lead to the same 60 MB of nothing: hours of looking, without the limit.
+    #[test]
+    fn gives_up_on_a_crafted_file() {
+        let n = 8000;
+        let mut file = Vec::new();
+        for i in 0..n {
+            file.extend_from_slice(&[0xFF, 0xD8, 0xFF, 0xE1]);
+            file.extend_from_slice(&(((n - i) * 6 - 4) as u16).to_be_bytes());
+        }
+        file.extend_from_slice(&[0xFF, 0xDA, 0, 2]);
+        file.resize(60_000_000, 0);
+        let mut end = 0;
+        assert!(jpeg_at(&file, 0, &mut end).is_none() && end == file.len());
+        let t = std::time::Instant::now();
+        assert!(largest_jpeg(&file).is_none());
+        assert!(t.elapsed().as_secs() < 20);
     }
 
     #[test]
