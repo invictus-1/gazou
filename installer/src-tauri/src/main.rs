@@ -39,7 +39,6 @@ const EXTS: &[&str] = &[
     "dng", "orf", "rw2", "raf",
 ];
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 
 #[link(name = "shell32")]
@@ -369,25 +368,15 @@ fn open_default_apps() -> Result<(), String> {
 
 #[tauri::command]
 fn quit(app: AppHandle, state: State<AppState>) {
-    remove_folder_later(&state);
+    step_aside(&state);
     app.exit(0);
 }
 
-fn remove_folder_later(state: &AppState) {
+fn step_aside(state: &AppState) {
     if let Some(dir) = state.cleanup.lock().unwrap().take() {
-        // Once this process has exited, remove the install folder and the uninstaller in it.
-        // Retries for up to ~60 s in case the exe is still locked, and stops early if Gazou.exe
-        // reappears (a reinstall started). The path goes in through an environment variable: cmd
-        // expands %GAZOU_DIR% once and never re-expands a % inside the path itself.
-        // Each "if" is in brackets: in cmd, "if x a & b" makes b part of the if too.
-        let script = "/c for /l %i in (1,1,60) do @(%SystemRoot%\\System32\\ping.exe -n 2 127.0.0.1 >nul & (if exist \"%GAZOU_DIR%\\Gazou.exe\" exit) & rmdir /s /q \"%GAZOU_DIR%\" 2>nul & (if not exist \"%GAZOU_DIR%\" exit))";
-        let system = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from).join("System32");
-        let _ = Command::new(system.join("cmd.exe"))
-            .env("GAZOU_DIR", &dir)
-            .raw_arg(script)
-            .current_dir(std::env::temp_dir())
-            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
-            .spawn();
+        // A running exe can't be deleted, but it can be moved. Then the install folder goes.
+        let _ = fs::rename(dir.join(UNINSTALLER), std::env::temp_dir().join(format!("gazou-uninstalled-{}.tmp", std::process::id())));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 
@@ -433,7 +422,7 @@ fn main() {
                         }
                     };
                     if let Some(state) = handle.try_state::<AppState>() {
-                        remove_folder_later(&state);
+                        step_aside(&state);
                     }
                     // Exit straight away: there is no window to close, and the folder clean-up
                     // above can only remove this exe once the process has gone.
@@ -467,7 +456,7 @@ fn main() {
         .run(|app, event| {
             // Closed with Alt+F4 or from the taskbar: the clean-up still has to run.
             if let tauri::RunEvent::Exit = event {
-                remove_folder_later(&app.state::<AppState>());
+                step_aside(&app.state::<AppState>());
             }
         });
 }

@@ -82,6 +82,8 @@ export const api = {
   openDefaultApps: () => invoke<void>('open_default_apps'),
   /** Shows the window as it should open (remembered, maximized or fullscreen). True if fullscreen. */
   showMain: () => invoke<boolean>('show_main'),
+  /** Colours Windows' title bar (#rrggbb). */
+  setTitleBar: (color: string) => invoke<void>('set_title_bar', { color }),
   windowMode: () => invoke<WindowMode>('window_mode'),
   setWindowMode: (mode: WindowMode) => invoke<void>('set_window_mode', { mode }),
 };

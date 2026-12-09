@@ -31,7 +31,7 @@ base64 = "0.22"
 rayon = "1"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.59", features = ["Win32_Graphics_Dwm", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem", "Win32_System_LibraryLoader"] }
 # The same versions Tauri's webview (wry) uses, for WebView2's folder mapping (folderhost.rs).
 webview2-com = "0.39"
 windows-core = "0.62"

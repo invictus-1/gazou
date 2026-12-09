@@ -278,6 +278,7 @@ export default function App() {
   }, [openPath]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { document.documentElement.dataset.theme = shownTheme; ls.set('theme', theme); }, [theme, shownTheme]);
+  useEffect(() => { api.setTitleBar(getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim()).catch(() => {}); }, [shownTheme]);
   useEffect(() => {
     const mq = matchMedia('(prefers-color-scheme: light)');
     const on = () => setSystemLight(mq.matches);

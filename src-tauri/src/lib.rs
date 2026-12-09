@@ -20,6 +20,7 @@ mod pixels;
 mod ratings;
 mod rawpreview;
 mod shellorder;
+mod titlebar;
 mod update;
 mod wic;
 mod winstate;
@@ -1201,6 +1202,7 @@ pub fn run() {
             }
             let win = builder.build()?;
             winstate::restore(&win);
+            titlebar::start(&win);
             folderhost::start(&win);
             let app = app.handle().clone();
             std::thread::spawn(move || {
@@ -1222,6 +1224,7 @@ pub fn run() {
             winstate::show_main,
             winstate::window_mode,
             winstate::set_window_mode,
+            titlebar::set_title_bar,
             defaults::default_status,
             defaults::open_default_apps,
             update::check_update,
