@@ -38,9 +38,13 @@ unsafe fn drag(hwnd: isize, path: &str) -> Result<bool, String> {
     use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_NONE};
     use windows::Win32::UI::Shell::{BHID_DataObject, IShellItem, SHCreateItemFromParsingName, SHDoDragDrop};
 
-    let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path), None).map_err(|e| e.message().to_string())?;
-    let data: IDataObject = item.BindToHandler(None, &BHID_DataObject).map_err(|e| e.message().to_string())?;
+    let failed = |e: windows::core::Error| {
+        crate::trouble::note(crate::problem_list::Problem::Drag, crate::problems::Detail::System(e.code().0));
+        e.message().to_string()
+    };
+    let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path), None).map_err(failed)?;
+    let data: IDataObject = item.BindToHandler(None, &BHID_DataObject).map_err(failed)?;
     // With no drop source given, the shell supplies one, including the usual drag picture.
-    let effect = SHDoDragDrop(Some(HWND(hwnd as *mut _)), &data, None, DROPEFFECT_COPY).map_err(|e| e.message().to_string())?;
+    let effect = SHDoDragDrop(Some(HWND(hwnd as *mut _)), &data, None, DROPEFFECT_COPY).map_err(failed)?;
     Ok(effect != DROPEFFECT_NONE)
 }

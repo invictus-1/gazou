@@ -51,7 +51,7 @@ function ThemePicker({ value, onChange }: { value: Theme; onChange: (t: Theme) =
   );
 }
 
-function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
     <button type="button" role="switch" aria-checked={checked} aria-label={label} className="app-switch" onClick={() => onChange(!checked)}>
       <span className="app-switch-knob" />
@@ -154,6 +154,7 @@ export function SettingsDialog(p: {
   film: boolean; onFilm: (v: boolean) => void;
   prefs: Prefs; onPrefs: (p: Prefs) => void;
   onCheckUpdates: () => void;
+  onProblems: () => void;
 }) {
   const [version, setVersion] = useState('');
   const [auto, setAuto] = useState(autoUpdateOn);
@@ -268,6 +269,13 @@ export function SettingsDialog(p: {
           </Row>
           <Row label={`Gazou ${version}`} desc="Free and open source (GPLv3). If you paid for it, you were scammed.">
             <Button icon="download" onClick={p.onCheckUpdates}>Check now</Button>
+          </Row>
+        </section>
+
+        <section className="app-set-section">
+          <h3>Problems</h3>
+          <Row label="List of problems" desc="What went wrong lately, to copy when you ask for help. No names of your files, and Gazou never sends it.">
+            <Button icon="alert" onClick={p.onProblems}>Look</Button>
           </Row>
         </section>
       </div>

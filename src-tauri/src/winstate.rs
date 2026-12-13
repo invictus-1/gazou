@@ -57,7 +57,9 @@ pub fn save<R: Runtime>(app: &AppHandle<R>) {
         let _ = std::fs::create_dir_all(dir);
     }
     if let Ok(json) = serde_json::to_vec_pretty(&state) {
-        let _ = std::fs::write(path, json);
+        if let Err(e) = std::fs::write(path, json) {
+            crate::trouble::note(crate::problem_list::Problem::WindowSave, &e);
+        }
     }
 }
 

@@ -17,15 +17,22 @@ mod dragout;
 mod folderhost;
 mod metadata;
 mod pixels;
+mod problem_list;
+mod problem_share;
+mod problems;
 mod ratings;
 mod rawpreview;
 mod shellorder;
 mod titlebar;
+mod trouble;
 mod update;
 mod wic;
 mod winstate;
 
 use pixels::Picture;
+use problem_list::Problem;
+use problems::Detail;
+use trouble::note;
 
 /// Everything Gazou lists in a folder. The webview draws most of these itself; TIFF, HEIC and
 /// camera RAW are converted once (see `viewable`).
@@ -37,15 +44,34 @@ const EXTENSIONS: &[&str] = &[
 const DAMAGED: &str = "Can't open this file. It may be damaged.";
 
 /// Runs slow work off the main thread. If a decoder crashes on a damaged file, that's an error like
-/// any other.
+/// any other. All that looks into a picture goes through here: a crash is then noted without its place.
 async fn slow<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f).await.unwrap_or_else(|_| Err(DAMAGED.into()))
+    tauri::async_runtime::spawn_blocking(|| trouble::inside(f).unwrap_or_else(|| Err(DAMAGED.into()))).await.unwrap_or_else(|_| Err(DAMAGED.into()))
 }
 
 /// The same for the Recycle Bin, which needs a thread nothing else has used (its COM mode differs
 /// from the decoders').
 async fn alone<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    slow(move || std::thread::spawn(f).join().unwrap_or_else(|_| Err("The Recycle Bin didn't answer.".into()))).await
+    slow(move || std::thread::spawn(|| trouble::inside(f)).join().ok().flatten().unwrap_or_else(|| Err(bin_failed(Detail::None, "The Recycle Bin didn't answer.".into())))).await
+}
+
+fn bin_failed(number: Detail, why: String) -> String {
+    note(Problem::Bin, number);
+    why
+}
+
+/// A picture that should be changed, saved or copied can't be read or made. Noted from here alone: the
+/// place would tell what kind of picture it is.
+fn unworkable(why: String) -> String {
+    if !trouble::was_told() {
+        note(Problem::Change, Detail::None);
+    }
+    why
+}
+
+/// The same for the picture's own file. One that was moved or deleted meanwhile is no problem.
+fn unreadable(p: &Path) -> impl Fn(String) -> String + '_ {
+    move |why| if p.exists() { unworkable(why) } else { why }
 }
 
 fn ext_of(p: &Path) -> String {
@@ -217,7 +243,13 @@ fn read_folder(path: &str, sort: &Sort) -> Result<Folder, String> {
     let p = std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path));
     let (dir, target) = if p.is_dir() { (p.clone(), None) } else { (p.parent().map(Path::to_path_buf).ok_or("No folder")?, Some(p.clone())) };
     let mut files: Vec<Entry> = fs::read_dir(&dir)
-        .map_err(|e| e.to_string())?
+        .map_err(|e| {
+            // A folder that was deleted or renamed meanwhile is no problem.
+            if e.kind() != std::io::ErrorKind::NotFound {
+                note(Problem::Folder, &e);
+            }
+            e.to_string()
+        })?
         .filter_map(|e| e.ok())
         .filter_map(|e| {
             let path = e.path();
@@ -264,7 +296,7 @@ fn sort_files(files: &mut [Entry], dir: &Path, sort: &Sort) {
         "type" => files.sort_by(|a, b| ext_of(Path::new(&a.name)).cmp(&ext_of(Path::new(&b.name))).then_with(|| by_name(a, b))),
         "taken" => {
             use rayon::prelude::*;
-            let keys: Vec<String> = files.par_iter().map(|f| date_taken(Path::new(&f.path)).unwrap_or_else(|| exif_date(f.modified))).collect();
+            let keys: Vec<String> = files.par_iter().map(|f| trouble::inside(|| date_taken(Path::new(&f.path))).flatten().unwrap_or_else(|| exif_date(f.modified))).collect();
             let mut order: Vec<usize> = (0..files.len()).collect();
             order.sort_by(|&a, &b| keys[a].cmp(&keys[b]).then_with(|| by_name(&files[a], &files[b])));
             let sorted: Vec<Entry> = order.iter().map(|&i| Entry { ..files[i].clone() }).collect();
@@ -323,8 +355,12 @@ struct Info {
 }
 
 /// File details plus the handful of EXIF fields people actually look at.
-#[tauri::command(async)]
-fn file_info(path: String) -> Result<Info, String> {
+#[tauri::command]
+async fn file_info(path: String) -> Result<Info, String> {
+    slow(move || read_info(path)).await
+}
+
+fn read_info(path: String) -> Result<Info, String> {
     let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
     let created = meta.created().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
     let mut exif_rows = Vec::new();
@@ -382,8 +418,14 @@ fn gps_text(ex: &exif::Exif) -> Option<String> {
 
 fn cache_dir(app: &AppHandle, sub: &str) -> Result<PathBuf, String> {
     let d = app.path().app_cache_dir().map_err(|e| e.to_string())?.join(sub);
-    fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&d).map_err(cache_failed)?;
     Ok(d)
+}
+
+fn cache_failed(e: std::io::Error) -> String {
+    trouble::is_told();
+    note(Problem::Cache, &e);
+    e.to_string()
 }
 
 fn cache_key(path: &str, meta: &fs::Metadata, extra: &str) -> String {
@@ -619,11 +661,7 @@ fn open_store(codec: String) -> Result<(), String> {
         "raw" => "9NCTDW2W1BH8",
         _ => return Err("Unknown codec".into()),
     };
-    std::process::Command::new(windows_exe(r"System32\rundll32.exe"))
-        .args(["url.dll,FileProtocolHandler", &format!("ms-windows-store://pdp/?ProductId={id}")])
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    trouble::open(std::process::Command::new(windows_exe(r"System32\rundll32.exe")).args(["url.dll,FileProtocolHandler", &format!("ms-windows-store://pdp/?ProductId={id}")]))
 }
 
 /// Writes a cache file whole or not at all (a half-written one would be served as if it were
@@ -632,12 +670,16 @@ fn write_cache(path: &Path, bytes: &[u8]) -> Result<(), String> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = path.with_extension(format!("{}-{n}.tmp", std::process::id()));
-    fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    if let Err(e) = fs::rename(&tmp, path) {
+    let full = |e| {
         let _ = fs::remove_file(&tmp);
+        cache_failed(e)
+    };
+    fs::write(&tmp, bytes).map_err(full)?;
+    if let Err(e) = fs::rename(&tmp, path) {
         // Another request wrote it first: that copy is just as good.
-        if !path.exists() {
-            return Err(e.to_string());
+        match path.exists() {
+            true => drop(fs::remove_file(&tmp)),
+            false => return Err(full(e)),
         }
     }
     Ok(())
@@ -667,6 +709,10 @@ fn write_atomic(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> 
     };
     write().map_err(|e| {
         let _ = fs::remove_file(&tmp);
+        // Without Windows' number the file was moved or deleted meanwhile, which is no problem.
+        if e.raw_os_error().is_some() {
+            note(Problem::Save, &e);
+        }
         cant("save", e, path)
     })
 }
@@ -730,7 +776,7 @@ async fn rotate_file(path: String, turns: i32) -> Result<Saved, String> {
         let p = PathBuf::from(&path);
         require_image(&p)?;
         let ext = ext_of(&p);
-        let bytes = read_image(&p)?;
+        let bytes = read_image(&p).map_err(unreadable(&p))?;
         let turns = turns.rem_euclid(4);
         let tagged = match ext.as_str() {
             e if is_jpeg(e) => Some(orient::rotate(&bytes, turns)),
@@ -749,21 +795,21 @@ async fn rotate_file(path: String, turns: i32) -> Result<Saved, String> {
                 if pixels::holds_more(&ext, &bytes) {
                     return Err("Rotating animated images isn't supported yet.".into());
                 }
-                let Picture { img, icc, exif, room: _room } = pixels::decode(&bytes, pixels::OPENED)?;
+                let Picture { img, icc, exif, room: _room } = pixels::decode(&bytes, pixels::OPENED).map_err(unworkable)?;
                 let img = rotate_pixels(img, turns);
                 let mut out = Vec::new();
                 match ext.as_str() {
                     "png" => {
-                        pixels::encode(&img, PngEncoder::new(&mut out), None, None)?;
+                        pixels::encode(&img, PngEncoder::new(&mut out), None, None).map_err(unworkable)?;
                         pixels::keep_png_info(&bytes, out, turns % 2 == 1)
                     }
                     "webp" => {
                         let exif = exif.and_then(|mut e| metadata::upright(&mut e).map(|_| e));
-                        pixels::encode(&img, WebPEncoder::new_lossless(&mut out), icc, exif)?;
+                        pixels::encode(&img, WebPEncoder::new_lossless(&mut out), icc, exif).map_err(unworkable)?;
                         out
                     }
                     _ => {
-                        img.write_to(&mut Cursor::new(&mut out), ImageFormat::Bmp).map_err(|e| e.to_string())?;
+                        img.write_to(&mut Cursor::new(&mut out), ImageFormat::Bmp).map_err(|e| unworkable(e.to_string()))?;
                         out
                     }
                 }
@@ -831,10 +877,10 @@ async fn save_image(request: Request<'_>) -> Result<Saved, String> {
         }
         let bytes = match ext.as_str() {
             "bmp" | "dib" | "tif" | "tiff" | "ico" => {
-                let Picture { img, room: _room, .. } = pixels::decode(&data, pixels::OPENED)?;
+                let Picture { img, room: _room, .. } = pixels::decode(&data, pixels::OPENED).map_err(unworkable)?;
                 let img = if ext == "ico" && img.width().max(img.height()) > 256 { img.thumbnail(256, 256) } else { img };
                 let mut out = Cursor::new(Vec::new());
-                img.write_to(&mut out, format_for(&ext).unwrap()).map_err(|e| e.to_string())?;
+                img.write_to(&mut out, format_for(&ext).unwrap()).map_err(|e| unworkable(e.to_string()))?;
                 out.into_inner()
             }
             "jpg" | "jpeg" | "jfif" | "jpe" => match source.as_deref().map(source_exif) {
@@ -892,11 +938,24 @@ async fn delete_to_trash(path: String) -> Result<(), String> {
     require_image(Path::new(&path))?;
     alone(move || {
         trash::delete(&path).map_err(|e| {
-            let e = e.to_string();
-            if e.contains("Recycle Bin is not available") { "no-bin".into() } else { e }
+            let why = e.to_string();
+            match why.contains("Recycle Bin is not available") {
+                true => "no-bin".into(),
+                // It may be gone already.
+                false if fs::symlink_metadata(&path).is_err() => why,
+                false => bin_failed(bin_number(&e), why),
+            }
         })
     })
     .await
+}
+
+/// Windows' own number for what the Recycle Bin said. Its text can hold a file's name.
+fn bin_number(e: &trash::Error) -> Detail {
+    match e {
+        trash::Error::Os { code, .. } => Detail::System(*code),
+        _ => Detail::None,
+    }
 }
 
 /// Moves an image into `folder` (made if needed) and returns its new path. Never replaces a file:
@@ -910,7 +969,10 @@ async fn move_to_folder(path: String, folder: String) -> Result<String, String> 
         if !dir.is_absolute() {
             return Err("Choose a full folder path.".into());
         }
-        fs::create_dir_all(&dir).map_err(|e| format!("Couldn't make the folder {}: {e}", dir.display()))?;
+        fs::create_dir_all(&dir).map_err(|e| {
+            note(Problem::Move, &e);
+            format!("Couldn't make the folder {}: {e}", dir.display())
+        })?;
         let to = free_name(&dir, &from)?;
         if from.parent().map(|d| same_place(d, &dir)).unwrap_or(false) && from.file_name() == to.file_name() {
             return Ok(path);
@@ -933,6 +995,9 @@ async fn move_to_folder(path: String, folder: String) -> Result<String, String> 
 }
 
 fn move_error(e: std::io::Error, path: &Path) -> String {
+    if e.kind() != std::io::ErrorKind::NotFound {
+        note(Problem::Move, &e);
+    }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     match e.raw_os_error() {
         Some(32) | Some(33) => format!("Can't move {name}: another app is using it."),
@@ -974,13 +1039,14 @@ fn restore(path: String) -> Result<(), String> {
         let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().to_lowercase();
         let name = target.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
         let folder = real(target.parent().unwrap_or(Path::new("")));
-        let items = trash::os_limited::list().map_err(|e| e.to_string())?;
+        let failed = |e: trash::Error| bin_failed(bin_number(&e), format!("{e:?}"));
+        let items = trash::os_limited::list().map_err(failed)?;
         let item = items
             .into_iter()
             .filter(|i| i.name.to_string_lossy().to_lowercase() == name && real(&i.original_parent) == folder)
             .max_by_key(|i| i.time_deleted)
             .ok_or("Couldn't find it in the Recycle Bin.")?;
-        trash::os_limited::restore_all([item]).map_err(|e| format!("{e:?}"))?;
+        trash::os_limited::restore_all([item]).map_err(failed)?;
         Ok(())
     }
     #[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
@@ -993,23 +1059,33 @@ fn restore(path: String) -> Result<(), String> {
 #[tauri::command(async)]
 fn delete_permanently(path: String) -> Result<(), String> {
     require_image(Path::new(&path))?;
-    fs::remove_file(&path).map_err(|e| e.to_string())
+    fs::remove_file(&path).map_err(|e| {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            note(Problem::Delete, &e);
+        }
+        e.to_string()
+    })
 }
 
 #[tauri::command]
 async fn copy_image(app: AppHandle, path: String) -> Result<(), String> {
     slow(move || {
-        let source = viewable_path(&app, Path::new(&path))?;
-        clipboard_image(pixels::decode(&read_image(&source)?, pixels::OPENED)?.img)
+        let read = || pixels::decode(&read_image(&viewable_path(&app, Path::new(&path))?)?, pixels::OPENED);
+        clipboard_image(read().map_err(unreadable(Path::new(&path)))?.img)
     })
     .await
 }
 
+fn clipboard_failed(e: arboard::Error) -> String {
+    note(Problem::Clipboard, Detail::None);
+    e.to_string()
+}
+
 fn clipboard_image(img: DynamicImage) -> Result<(), String> {
     let img = img.to_rgba8();
-    let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    let mut cb = arboard::Clipboard::new().map_err(clipboard_failed)?;
     cb.set_image(arboard::ImageData { width: img.width() as usize, height: img.height() as usize, bytes: img.into_raw().into() })
-        .map_err(|e| e.to_string())
+        .map_err(clipboard_failed)
 }
 
 /// Copies an image the editor rendered (PNG bytes): what you see, edits and markup included.
@@ -1017,7 +1093,7 @@ fn clipboard_image(img: DynamicImage) -> Result<(), String> {
 async fn copy_png(request: Request<'_>) -> Result<(), String> {
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("Expected image bytes".into()) };
     let data = data.clone();
-    slow(move || clipboard_image(pixels::decode(&data, pixels::OPENED)?.img))
+    slow(move || clipboard_image(pixels::decode(&data, pixels::OPENED).map_err(unworkable)?.img))
         .await
 }
 
@@ -1026,7 +1102,7 @@ async fn copy_png(request: Request<'_>) -> Result<(), String> {
 #[tauri::command]
 async fn paste_clipboard(app: AppHandle) -> Result<Option<String>, String> {
     slow(move || {
-        let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+        let mut cb = arboard::Clipboard::new().map_err(clipboard_failed)?;
         if let Ok(files) = cb.get().file_list() {
             if let Some(f) = files.into_iter().find(|f| is_image(f) && f.is_file()) {
                 return Ok(Some(f.to_string_lossy().into_owned()));
@@ -1038,7 +1114,7 @@ async fn paste_clipboard(app: AppHandle) -> Result<Option<String>, String> {
         clean_pasted(&dir);
         let out = dir.join(format!("Pasted {}.png", local_stamp()));
         let mut png = Cursor::new(Vec::new());
-        DynamicImage::ImageRgba8(rgba).write_to(&mut png, ImageFormat::Png).map_err(|e| e.to_string())?;
+        DynamicImage::ImageRgba8(rgba).write_to(&mut png, ImageFormat::Png).map_err(|e| unworkable(e.to_string()))?;
         write_atomic(&out, png.get_ref(), false)?;
         Ok(Some(out.to_string_lossy().into_owned()))
     })
@@ -1090,7 +1166,7 @@ fn app_paths(app: AppHandle) -> Result<AppPaths, String> {
 
 #[tauri::command]
 fn copy_text(text: String) -> Result<(), String> {
-    arboard::Clipboard::new().and_then(|mut c| c.set_text(text)).map_err(|e| e.to_string())
+    arboard::Clipboard::new().and_then(|mut c| c.set_text(text)).map_err(clipboard_failed)
 }
 
 #[tauri::command]
@@ -1101,7 +1177,7 @@ fn show_in_folder(path: String) -> Result<(), String> {
         if path.contains('"') {
             return Err("Not a valid path".into());
         }
-        std::process::Command::new(windows_exe("explorer.exe")).raw_arg(format!("/select,\"{}\"", path)).spawn().map_err(|e| e.to_string())?;
+        trouble::open(std::process::Command::new(windows_exe("explorer.exe")).raw_arg(format!("/select,\"{}\"", path)))?;
     }
     #[cfg(not(windows))]
     {
@@ -1115,7 +1191,7 @@ fn open_with(path: String) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        std::process::Command::new(windows_exe(r"System32\rundll32.exe")).raw_arg(format!("shell32.dll,OpenAs_RunDLL {}", path)).spawn().map_err(|e| e.to_string())?;
+        trouble::open(std::process::Command::new(windows_exe(r"System32\rundll32.exe")).raw_arg(format!("shell32.dll,OpenAs_RunDLL {}", path)))?;
     }
     #[cfg(not(windows))]
     {
@@ -1128,11 +1204,11 @@ fn open_with(path: String) -> Result<(), String> {
 async fn set_wallpaper(app: AppHandle, path: String) -> Result<(), String> {
     slow(move || {
         // Windows draws JPEG, PNG, BMP and the like itself; others go through the converted copy.
-        let shown = viewable_path(&app, Path::new(&path))?;
+        let shown = viewable_path(&app, Path::new(&path)).map_err(unreadable(Path::new(&path)))?;
         if shown == Path::new(&path) {
             return wallpaper(&path);
         }
-        keep_wallpaper(&app, &ext_of(&shown), &fs::read(&shown).map_err(|e| e.to_string())?)
+        keep_wallpaper(&app, &ext_of(&shown), &fs::read(&shown).map_err(|e| unworkable(e.to_string()))?)
     })
     .await
 }
@@ -1167,6 +1243,8 @@ fn wallpaper(path: &str) -> Result<(), String> {
         let wide: Vec<u16> = std::ffi::OsStr::new(&path).encode_wide().chain(std::iter::once(0)).collect();
         let ok = unsafe { SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, wide.as_ptr() as *mut _, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) };
         if ok == 0 {
+            // Without Windows' number: the kind of picture can decide which one it is.
+            note(Problem::Wallpaper, Detail::None);
             return Err("Windows didn't accept this image as a background.".into());
         }
     }
@@ -1187,6 +1265,7 @@ pub fn run() {
         // The webview can read every local drive (folderhost.rs), so it may only ever show Gazou.
         .plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("navigation-guard").on_navigation(|_, url| folderhost::allowed_navigation(url)).build())
         .setup(|app| {
+            trouble::start(app.handle());
             // The window is made here rather than from the config, so the tests can ask for
             // WebView2's DevTools port: tests/e2e/run.mjs sets GAZOU_E2E_DEBUG_PORT. WebView2's own
             // WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS isn't honoured everywhere (not on GitHub's
@@ -1256,7 +1335,13 @@ pub fn run() {
             app_paths,
             ratings::ratings,
             ratings::set_rating,
-            dragout::drag_out
+            dragout::drag_out,
+            trouble::problem_log,
+            trouble::clear_problems,
+            trouble::record_problems,
+            trouble::ended_badly,
+            trouble::page_problem,
+            trouble::not_shown
         ])
         .build(tauri::generate_context!())
         .expect("error while running Gazou")
@@ -1264,6 +1349,7 @@ pub fn run() {
             // Covers app.exit() too (the updater), which closes without a Destroyed event first.
             if let tauri::RunEvent::Exit = event {
                 winstate::save(app);
+                trouble::finish();
             }
         });
 }

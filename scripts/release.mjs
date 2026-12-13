@@ -75,5 +75,6 @@ for (const file of ['src-tauri/target/release/gazou.exe', 'Gazou Setup.exe']) {
 fs.copyFileSync('Gazou Setup.exe', setup);
 
 run('git add -A');
-run(`git commit -m "Release v${version}"`);
+// Nothing to commit if the version was set before.
+run(`git diff --cached --quiet || git commit -m "Release v${version}"`);
 console.log(`\nBuilt ${setup}. Test it, sign it, then run this again with the release notes.`);

@@ -9,6 +9,9 @@ import './styles/themes.css';
 import './styles/components.css';
 import './styles/app.css';
 import App from './App';
+import { watchPage } from './watch';
+
+watchPage();
 
 // No browser context menu or text selection: this is an app, not a page.
 window.addEventListener('contextmenu', (e) => e.preventDefault());

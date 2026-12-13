@@ -3,6 +3,9 @@
 //! They're kept in Gazou's own data folder (ratings.json), by folder and file name, and never
 //! written into the photos themselves.
 
+use crate::problem_list::Problem;
+use crate::problems::Detail;
+use crate::trouble::note;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -35,15 +38,24 @@ fn stamp(p: &Path) -> Stamp {
 #[derive(Default)]
 pub struct Ratings(Mutex<Option<(Stamp, Store)>>);
 
+fn unread(e: std::io::Error) -> String {
+    note(Problem::RatingsRead, &e);
+    format!("Couldn't read your picks and stars. {e}")
+}
+
 fn read(p: &Path) -> Result<Store, String> {
     match std::fs::read(p) {
-        Ok(b) => Ok(serde_json::from_slice(&b).unwrap_or_else(|_| {
-            // Damaged: kept aside rather than written over.
-            let _ = std::fs::rename(p, p.with_extension("damaged.json"));
-            Store::default()
-        })),
+        Ok(b) => serde_json::from_slice(&b).or_else(|_| {
+            // Damaged: kept aside rather than written over. If that can't be done now, it's left alone.
+            match std::fs::rename(p, p.with_extension("damaged.json")) {
+                Ok(()) => note(Problem::RatingsDamaged, Detail::None),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(unread(e)),
+            }
+            Ok(Store::default())
+        }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Store::default()),
-        Err(e) => Err(format!("Couldn't read your picks and stars. {e}")),
+        Err(e) => Err(unread(e)),
     }
 }
 
@@ -99,11 +111,15 @@ pub fn set_rating(app: AppHandle, state: State<Ratings>, path: String, rating: R
         }
         // Written while still holding the lock, so two quick changes can't land out of order.
         let bytes = serde_json::to_vec(s).map_err(|e| e.to_string())?;
+        let failed = |e: std::io::Error| {
+            note(Problem::RatingsSave, &e);
+            e.to_string()
+        };
         if let Some(d) = file.parent() {
-            std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+            std::fs::create_dir_all(d).map_err(failed)?;
         }
         let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-        std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, file).map_err(|e| e.to_string())
+        std::fs::write(&tmp, bytes).map_err(failed)?;
+        std::fs::rename(&tmp, file).map_err(failed)
     })?
 }

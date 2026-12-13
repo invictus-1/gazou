@@ -86,6 +86,23 @@ export const api = {
   setTitleBar: (color: string) => invoke<void>('set_title_bar', { color }),
   windowMode: () => invoke<WindowMode>('window_mode'),
   setWindowMode: (mode: WindowMode) => invoke<void>('set_window_mode', { mode }),
+  problemLog: () => invoke<ProblemLog>('problem_log'),
+  /** False if the file couldn't be emptied. */
+  clearProblems: () => invoke<boolean>('clear_problems'),
+  recordProblems: (on: boolean) => invoke<boolean>('record_problems', { on }),
+  /** 'last' if Gazou ended without closing, 'other' if another window did meanwhile. Says it once. */
+  endedBadly: () => invoke<'last' | 'other' | null>('ended_badly'),
+  pageProblem: (line: number, column: number) => invoke<void>('page_problem', { line, column }),
+  /** The picture on screen couldn't be shown, for the problem log: not which, not why. */
+  notShown: () => { invoke('not_shown').catch(() => {}); },
+};
+
+export type ProblemLog = {
+  on: boolean;
+  /** 'another': another open Gazou keeps the list. 'nobody': this one keeps none. */
+  keeper: 'here' | 'another' | 'nobody';
+  list: Array<{ when: string; version: string; place: string; what: string; fix: string; code: number; detail: string; spot: string; times: number }>;
+  report: string;
 };
 
 export type WindowMode = 'last' | 'maximized' | 'fullscreen';

@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { api } from './api';
 import { Icon } from './ui';
 import { adjustParams, Adjust } from './edit';
 
@@ -79,7 +80,7 @@ export function Stage(p: Props) {
     };
     im.decode().then(done, () => {
       if (im.complete && im.naturalWidth) done();
-      else if (wanted.current === p.src) { setFailed("Can't open this file. It may be damaged."); setShown(null); p.onShown(null); }
+      else if (wanted.current === p.src) { setFailed("Can't open this file. It may be damaged."); setShown(null); p.onShown(null); api.notShown(); }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.src]);

@@ -10,6 +10,9 @@
 //! refused. Since 0.6.2 that is the suite's key, which never leaves the maintainer's PC. 0.6.2 itself is
 //! the last one signed in CI with the old key, so that older copies accept it.
 
+use crate::problem_list::Problem;
+use crate::problems::Detail;
+use crate::trouble::note;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{Read, Write};
@@ -42,6 +45,18 @@ fn verify_signature(data: &[u8], sig_file: &str) -> Result<String, String> {
 /// with the same key, is refused even though its signature is real.
 fn is_newer_setup(signed: &str) -> bool {
     signed.strip_prefix("Gazou-Setup-").and_then(|v| v.strip_suffix(".exe")).is_some_and(|v| parse(v) > parse(env!("CARGO_PKG_VERSION")))
+}
+
+/// Notes it, and gives the words for the screen back.
+#[track_caller]
+fn noted(problem: Problem, why: &str) -> String {
+    note(problem, Detail::None);
+    why.into()
+}
+
+fn not_saved(e: std::io::Error) -> String {
+    note(Problem::Disk, &e);
+    format!("Couldn't save the update: {e}")
 }
 
 fn verify_setup(data: &[u8], sig_file: &str) -> Result<(), String> {
@@ -127,7 +142,7 @@ fn check() -> Result<UpdateInfo, String> {
         .set("Accept", "application/vnd.github+json")
         .call();
     let rel: GhRelease = match resp {
-        Ok(r) => r.into_json().map_err(|_| "GitHub sent something unexpected. Try again later.".to_string())?,
+        Ok(r) => r.into_json().map_err(|_| noted(Problem::Answer, "GitHub sent something unexpected. Try again later."))?,
         Err(ureq::Error::Status(404, _)) => {
             return Ok(UpdateInfo {
                 current,
@@ -139,9 +154,12 @@ fn check() -> Result<UpdateInfo, String> {
                 asset: None,
             })
         }
-        Err(ureq::Error::Status(403 | 429, _)) => return Err("GitHub is limiting update checks right now. Try again in a little while.".into()),
-        Err(ureq::Error::Status(code, _)) => return Err(format!("GitHub answered with an error ({code}). Try again later.")),
-        Err(_) => return Err("Couldn't reach GitHub. Check your internet connection.".into()),
+        Err(ureq::Error::Status(403 | 429, _)) => return Err(noted(Problem::Limit, "GitHub is limiting update checks right now. Try again in a little while.")),
+        Err(ureq::Error::Status(code, _)) => {
+            note(Problem::Web, Detail::Http(code));
+            return Err(format!("GitHub answered with an error ({code}). Try again later."));
+        }
+        Err(_) => return Err(noted(Problem::Reach, "Couldn't reach GitHub. Check your internet connection.")),
     };
     let latest = rel.tag_name.trim_start_matches(['v', 'V']).to_string();
     let newer = parse(&latest) > parse(&current);
@@ -189,9 +207,10 @@ fn is_github_file_host(url: &str) -> bool {
     })
 }
 
-/// GETs `url`, following up to five redirects, each of which must stay on GitHub over HTTPS.
-fn get_release_file(url: &str) -> Result<ureq::Response, String> {
-    let offline = || "Couldn't download the update. Check your internet connection.".to_string();
+/// GETs `url`, following up to five redirects, each of which must stay on GitHub over HTTPS. None if
+/// there is no such file.
+fn get_release_file(url: &str) -> Result<Option<ureq::Response>, String> {
+    let offline = || noted(Problem::Cut, "Couldn't download the update. Check your internet connection.");
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(10))
         .timeout_read(Duration::from_secs(30))
@@ -199,14 +218,22 @@ fn get_release_file(url: &str) -> Result<ureq::Response, String> {
         .build();
     let mut next = url.to_string();
     for _ in 0..6 {
-        let resp = agent.get(&next).set("User-Agent", UA).call().map_err(|_| offline())?;
+        let resp = match agent.get(&next).set("User-Agent", UA).call() {
+            Ok(resp) => resp,
+            Err(ureq::Error::Status(404, _)) => return Ok(None),
+            Err(ureq::Error::Status(code, _)) => {
+                note(Problem::Web, Detail::Http(code));
+                return Err(format!("GitHub answered with an error ({code}). Try again later."));
+            }
+            Err(_) => return Err(offline()),
+        };
         if !(300..400).contains(&resp.status()) {
-            return Ok(resp);
+            return Ok(Some(resp));
         }
         let to = resp.header("Location").ok_or_else(offline)?;
         let to = tauri::Url::parse(&next).and_then(|base| base.join(to)).map_err(|_| offline())?.to_string();
         if !is_github_file_host(&to) {
-            return Err("The update download was sent somewhere other than GitHub, so it was stopped.".into());
+            return Err(noted(Problem::Refused, "The update download was sent somewhere other than GitHub, so it was stopped."));
         }
         next = to;
     }
@@ -216,69 +243,73 @@ fn get_release_file(url: &str) -> Result<ureq::Response, String> {
 fn download(app: &AppHandle, url: &str, name: &str) -> Result<String, String> {
     // Only ever fetch this repo's release files.
     if !is_release_download(url) {
-        return Err("That download isn't from Gazou's GitHub releases.".into());
+        return Err(noted(Problem::Refused, "That download isn't from Gazou's GitHub releases."));
     }
     let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c)).collect();
     if !safe.to_ascii_lowercase().ends_with(".exe") {
-        return Err("The update isn't a Windows installer.".into());
+        return Err(noted(Problem::Refused, "The update isn't a Windows installer."));
     }
     let dir = download_dir();
-    fs::create_dir_all(&dir).map_err(|e| format!("Couldn't save the update: {e}"))?;
+    fs::create_dir_all(&dir).map_err(not_saved)?;
     let path = dir.join(&safe);
     let part = dir.join(format!("{safe}.part"));
 
-    let resp = get_release_file(url)?;
+    let resp = get_release_file(url)?.ok_or_else(|| {
+        note(Problem::Web, Detail::Http(404));
+        "GitHub doesn't have that download any more. Try again later.".to_string()
+    })?;
     let total: u64 = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
     let mut reader = resp.into_reader();
-    let mut file = fs::File::create(&part).map_err(|e| format!("Couldn't save the update: {e}"))?;
+    let mut file = fs::File::create(&part).map_err(not_saved)?;
     let mut buf = vec![0u8; 64 * 1024];
     let mut done = 0u64;
     let mut last = Instant::now();
     loop {
-        let n = reader.read(&mut buf).map_err(|_| "The download stopped. Check your connection and try again.".to_string())?;
+        let n = reader.read(&mut buf).map_err(|_| noted(Problem::Cut, "The download stopped. Check your connection and try again."))?;
         if n == 0 {
             break;
         }
-        file.write_all(&buf[..n]).map_err(|e| format!("Couldn't save the update: {e}"))?;
+        file.write_all(&buf[..n]).map_err(not_saved)?;
         done += n as u64;
         if done > MAX_SETUP {
             drop(file);
             let _ = fs::remove_file(&part);
-            return Err("The download is far larger than it should be, so it was stopped.".into());
+            return Err(noted(Problem::Refused, "The download is far larger than it should be, so it was stopped."));
         }
         if last.elapsed() > Duration::from_millis(80) {
             let _ = app.emit("update-progress", DownloadProgress { done, total });
             last = Instant::now();
         }
     }
-    file.sync_all().map_err(|e| format!("Couldn't save the update: {e}"))?;
+    file.sync_all().map_err(not_saved)?;
     drop(file);
     let _ = app.emit("update-progress", DownloadProgress { done, total: total.max(done) });
 
     let bytes = fs::read(&part).unwrap_or_default();
     if !((total == 0 || done == total) && bytes.starts_with(b"MZ")) {
         let _ = fs::remove_file(&part);
-        return Err("The download didn't finish properly. Try again.".into());
+        return Err(noted(Problem::Cut, "The download didn't finish properly. Try again."));
     }
 
     // The signature sits next to the installer on the release page.
     let sig_url = format!("{url}.sig");
-    let sig = is_release_download(&sig_url)
-        .then(|| get_release_file(&sig_url).ok())
-        .flatten()
-        .filter(|r| r.status() == 200)
-        .and_then(|r| r.into_string().ok());
+    let sig = match is_release_download(&sig_url).then(|| get_release_file(&sig_url)) {
+        Some(Ok(Some(r))) if r.status() == 200 => r.into_string().map(Some).map_err(|_| noted(Problem::Cut, "The download stopped. Check your connection and try again.")),
+        Some(Err(e)) => Err(e),
+        _ => Ok(None),
+    };
+    let sig = sig.inspect_err(|_| drop(fs::remove_file(&part)))?;
     let Some(sig) = sig else {
         let _ = fs::remove_file(&part);
-        return Err("This update isn't signed, so it wasn't installed. You can download it from the release page instead.".into());
+        return Err(noted(Problem::Refused, "This update isn't signed, so it wasn't installed. You can download it from the release page instead."));
     };
     if let Err(e) = verify_setup(&bytes, &sig) {
         let _ = fs::remove_file(&part);
-        return Err(e);
+        return Err(noted(Problem::Refused, &e));
     }
     let _ = fs::remove_file(&path);
-    fs::rename(&part, &path).map_err(|e| format!("Couldn't save the update: {e}"))?;
-    fs::write(sig_path(&path), &sig).map_err(|e| format!("Couldn't save the update: {e}"))?;
+    fs::rename(&part, &path).map_err(not_saved)?;
+    fs::write(sig_path(&path), &sig).map_err(not_saved)?;
     Ok(path.display().to_string())
 }
 
@@ -293,16 +324,19 @@ fn sig_path(exe: &std::path::Path) -> PathBuf {
 pub fn install_update(app: AppHandle, path: String) -> Result<(), String> {
     let p = PathBuf::from(&path);
     if p.parent() != Some(download_dir().as_path()) || !p.is_file() {
-        return Err("The update file is missing. Download it again.".into());
+        return Err(noted(Problem::Disk, "The update file is missing. Download it again."));
     }
     // Checked again just before it runs, in case the file changed since the download.
-    let sig = fs::read_to_string(sig_path(&p)).map_err(|_| "The update file is missing. Download it again.".to_string())?;
-    verify_setup(&fs::read(&p).map_err(|e| e.to_string())?, &sig)?;
-    Command::new(&p)
-        .arg("--update")
-        .creation_flags(DETACHED_PROCESS)
-        .spawn()
-        .map_err(|e| format!("Couldn't start the update: {e}"))?;
+    let sig = fs::read_to_string(sig_path(&p)).map_err(|_| noted(Problem::Disk, "The update file is missing. Download it again."))?;
+    let setup = fs::read(&p).map_err(|e| {
+        note(Problem::Disk, &e);
+        e.to_string()
+    })?;
+    verify_setup(&setup, &sig).map_err(|e| noted(Problem::Refused, &e))?;
+    crate::trouble::quietly(|| Command::new(&p).arg("--update").creation_flags(DETACHED_PROCESS).spawn()).map_err(|e| {
+        note(Problem::SetupStart, &e);
+        format!("Couldn't start the update: {e}")
+    })?;
     app.exit(0);
     Ok(())
 }
@@ -319,11 +353,7 @@ fn repo_page(url: &str) -> Option<String> {
 #[tauri::command]
 pub fn open_repo_page(url: String) -> Result<(), String> {
     let url = repo_page(&url).ok_or("Not a Gazou page.")?;
-    Command::new(crate::windows_exe(r"System32\rundll32.exe"))
-        .args(["url.dll,FileProtocolHandler", &url])
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    crate::trouble::open(Command::new(crate::windows_exe(r"System32\rundll32.exe")).args(["url.dll,FileProtocolHandler", &url]))
 }
 
 #[cfg(test)]

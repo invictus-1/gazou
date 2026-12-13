@@ -10,6 +10,7 @@
 //! managers such as winget. The exit code is 0 on success.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod forget;
 mod webview2;
 
 use serde::{Deserialize, Serialize};
@@ -287,11 +288,12 @@ fn register(dir: &Path, exe: &Path) -> std::io::Result<()> {
 }
 
 #[tauri::command]
-async fn uninstall(app: AppHandle, opts: UninstallOpts) -> Result<(), String> {
+async fn uninstall(app: AppHandle, opts: UninstallOpts) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || do_uninstall(&app, opts)).await.map_err(|e| e.to_string())?
 }
 
-fn do_uninstall(app: &AppHandle, opts: UninstallOpts) -> Result<(), String> {
+/// The answer is what had to stay, to say at the end, or nothing.
+fn do_uninstall(app: &AppHandle, opts: UninstallOpts) -> Result<String, String> {
     let emit = |step: u8, pct: f32| {
         let _ = app.emit("progress", Progress { step, pct });
     };
@@ -299,6 +301,11 @@ fn do_uninstall(app: &AppHandle, opts: UninstallOpts) -> Result<(), String> {
     let exe = dir.join(EXE);
 
     emit(0, 0.0);
+    // Before anything is gone: what stays behind a link would have no uninstaller any more.
+    let admin = forget::raised();
+    if admin && dir.exists() && !forget::no_links(&exe) {
+        return Err(format!("{} leads to another folder through a link, and with administrator rights nothing behind a link is deleted. Start this without those rights, or delete that folder yourself.", dir.display()));
+    }
     if in_use(&exe) {
         return Err("in_use".into());
     }
@@ -331,27 +338,21 @@ fn do_uninstall(app: &AppHandle, opts: UninstallOpts) -> Result<(), String> {
     // 3: files
     fs::remove_file(&exe).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(err("Couldn't remove Gazou"))?;
     emit(3, 0.5);
-    if opts.purge {
-        // Settings, thumbnail cache and WebView data.
-        for base in [dirs::data_local_dir(), dirs::data_dir()].into_iter().flatten() {
-            let _ = fs::remove_dir_all(base.join(IDENTIFIER));
-        }
-    }
+    // The list of problems always goes. Settings, thumbnail cache and WebView data only if asked to.
+    let data: Vec<PathBuf> = [dirs::data_local_dir(), dirs::data_dir()].into_iter().flatten().map(|base| base.join(IDENTIFIER)).collect();
+    let left = forget::forget(&data, opts.purge, admin);
     // This exe may be running from the install folder: remove the folder after we exit.
     if let Some(state) = app.try_state::<AppState>() {
         *state.cleanup.lock().unwrap() = Some(dir);
     }
     emit(3, 1.0);
     emit(4, 1.0);
-    Ok(())
+    Ok(left)
 }
 
 #[tauri::command]
 fn launch() -> Result<(), String> {
-    Command::new(install_dir().join(EXE))
-        .current_dir(install_dir())
-        .creation_flags(DETACHED_PROCESS)
-        .spawn()
+    forget::quietly(|| Command::new(install_dir().join(EXE)).current_dir(install_dir()).creation_flags(DETACHED_PROCESS).spawn())
         .map(|_| ())
         .map_err(|e| format!("Couldn't start Gazou: {e}"))
 }
@@ -415,7 +416,7 @@ fn main() {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
                     let result = match mode {
-                        Mode::Uninstall => do_uninstall(&handle, UninstallOpts { purge: false }),
+                        Mode::Uninstall => do_uninstall(&handle, UninstallOpts { purge: false }).map(drop),
                         _ => {
                             let keep_desktop = desktop_link().map(|p| p.exists()).unwrap_or(false);
                             do_install(&handle, InstallOpts { desktop: keep_desktop, wait: true })

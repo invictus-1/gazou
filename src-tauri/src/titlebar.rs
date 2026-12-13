@@ -66,8 +66,13 @@ unsafe fn paint(hwnd: windows_sys::Win32::Foundation::HWND) {
 /// one), and only tells us when light or dark itself changed. So this paints it again each time.
 #[cfg(windows)]
 unsafe extern "system" fn keep(hwnd: windows_sys::Win32::Foundation::HWND, msg: u32, w: usize, l: isize, _: usize, _: usize) -> isize {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{WM_ENDSESSION, WM_SETTINGCHANGE};
+    // Windows signs out or shuts down, and ends Gazou without its usual way out.
+    if msg == WM_ENDSESSION && w != 0 {
+        crate::trouble::finish();
+    }
     let done = windows_sys::Win32::UI::Shell::DefSubclassProc(hwnd, msg, w, l);
-    if msg == windows_sys::Win32::UI::WindowsAndMessaging::WM_SETTINGCHANGE {
+    if msg == WM_SETTINGCHANGE {
         paint(hwnd);
     }
     done

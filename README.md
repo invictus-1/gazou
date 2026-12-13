@@ -137,6 +137,8 @@ Rotating GIF, animated PNG/WebP, SVG, AVIF, ICO, HEIC and RAW is on screen only;
 
 Gazou never uploads your images or anything about them. Picks, rejects and stars are kept in Gazou's own data folder, not written into your files. It makes one kind of network request: asking GitHub for the latest release (once a day, or when you click **Check for updates**). Turn that off in Settings and Gazou works completely offline. Settings, window size and the thumbnail cache stay on your PC.
 
+When something goes wrong, Gazou writes down what, in which part of it, and when: fixed sentences and numbers only. Never a file or folder name, what a picture shows, what kind of file it was, or anything you type. Entries older than 30 days are removed and nothing is ever sent. **Settings → Problems** shows the whole list, copies it for when you ask for help, empties it or switches it off.
+
 ---
 
 ## Part of the 生活 Suite
@@ -207,6 +209,7 @@ Updates are signed with the suite's minisign key, which stays on the maintainer'
 - `src-tauri/src/metadata.rs`: carries EXIF into saved JPEGs, optionally without the location
 - `src-tauri/src/shellorder.rs`: the open Explorer window's sort order; `src-tauri/src/dragout.rs`: dragging a photo into another app
 - `src-tauri/src/ratings.rs`: picks, rejects and stars
+- `src-tauri/src/problems.rs`: the list of problems; `problem_list.rs`: all it can say; `problem_share.rs`: how several open Gazous share it; `trouble.rs`: its place in Gazou (`src/Problems.tsx` is its page)
 - `src/App.tsx`: app state, keyboard map, menus, dialogs; `src/Settings.tsx`: the Settings page; `src/styles/themes.css`: the themes
 - `public/early.js`: starts loading the launch image before the app's code has loaded
 - `src/Stage.tsx`: fit, zoom and pan; `src/Crop.tsx`: crop box; `src/Filmstrip.tsx`: thumbnails
@@ -214,7 +217,7 @@ Updates are signed with the suite's minisign key, which stays on the maintainer'
 - `src/Markup.tsx`, `src/Compare.tsx`, `src/Export.tsx`, `src/Histogram.tsx`: markup, compare, export and histogram
 - `tests/e2e/run.mjs`, `tests/fixtures/`: end-to-end tests; `winget/`: Windows Package Manager manifests
 - `src/ui/`: the design system's components in TypeScript
-- `installer/src-tauri/src/main.rs`: Gazou Setup (copy, file-type registration, shortcuts, uninstall); `installer/ui/`: its animated screens
+- `installer/src-tauri/src/main.rs`: Gazou Setup (copy, file-type registration, shortcuts, uninstall); `forget.rs`: what the uninstaller does with Gazou's own data; `installer/ui/`: its animated screens
 - `docs/screenshots/`: the pictures in this README, taken from the real app with generated sample landscapes
 
 ## License

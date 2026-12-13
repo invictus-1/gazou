@@ -188,11 +188,13 @@ async function doUninstall() {
   show('s-progress');
   setArt('working');
   await wait(450);
-  const err = await runSteps(UNINSTALL_STEPS, () => invoke('uninstall', { opts: { purge: $('optPurge').checked } }));
+  let left = '';
+  const err = await runSteps(UNINSTALL_STEPS, () => invoke('uninstall', { opts: { purge: $('optPurge').checked } }).then((l) => { left = l; }));
   busy = false;
   $('btnClose').disabled = false;
   if (err) return fail(err, doUninstall);
   await wait(300);
+  if (left) $('removedLead').textContent = `Your images are exactly where they were. ${left}`;
   setArt('removed');
   show('s-removed');
 }

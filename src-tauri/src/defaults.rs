@@ -91,6 +91,7 @@ pub fn open_default_apps() -> Result<(), String> {
     if page || shell_open("ms-settings:defaultapps") {
         Ok(())
     } else {
+        crate::trouble::note(crate::problem_list::Problem::Shell, crate::problems::Detail::None);
         Err("Couldn't open Windows Settings. Open Settings → Apps → Default apps yourself.".into())
     }
 }

@@ -18,6 +18,7 @@ import { Histogram } from './Histogram';
 import { UpdatesDialog, useAutoUpdateCheck } from './Updates';
 import { isLightTheme, isTheme, SettingsDialog, SORTS, Theme } from './Settings';
 import { loadPrefs, Prefs, savePrefs } from './prefs';
+import { ProblemsDialog } from './Problems';
 import {
   Button, ContextMenu, Dialog, EmptyState, FileTitle, Icon, IconButton, Kbd, MenuItem, MetaList, Panel, PanelSection,
   SegmentedControl, Slider, Toast, Toolbar, ToolbarDivider, ZoomControl,
@@ -30,6 +31,7 @@ type DialogState =
   | { kind: 'shortcuts' }
   | { kind: 'updates' }
   | { kind: 'settings' }
+  | { kind: 'problems' }
   | { kind: 'export' }
   | { kind: 'rejects'; paths: string[] }
   | { kind: 'trash'; path: string };
@@ -181,6 +183,17 @@ export default function App() {
     action: { label: 'View', run: () => setDialog({ kind: 'updates' }) },
   }));
 
+  /* ---------- said once after Gazou ended without closing ---------- */
+  useEffect(() => {
+    const ask = () => api.endedBadly().then((who) => {
+      if (who) setToast({ id: Date.now(), text: who === 'last' ? 'Gazou ended without closing last time.' : 'Another Gazou window ended without closing.', tone: 'neutral', action: { label: 'Look', run: () => setDialog({ kind: 'problems' }) } });
+    }, () => {});
+    ask();
+    // Another window's end is heard of later, so it's said when someone is back at this one.
+    const un = getCurrentWindow().onFocusChanged(({ payload }) => { if (payload) ask(); });
+    return () => { un.then((f) => f()); };
+  }, []);
+
   /* ---------- opening ---------- */
   // Writes a rotation that is still waiting for its short delay (set further down).
   const flushRotation = useRef<() => Promise<void>>(async () => {});
@@ -299,7 +312,7 @@ export default function App() {
     if (!current) { setBase(null); setViewError(null); return; }
     setViewError(null);
     const key = curKey;
-    if (needsConvert(current.path)) viewUrl(current).then((url) => live && setBase({ key, url }), (e) => live && setViewError(errText(e)));
+    if (needsConvert(current.path)) viewUrl(current).then((url) => live && setBase({ key, url }), (e) => { if (live) { setViewError(errText(e)); api.notShown(); } });
     else setBase({ key, url: fileUrl(current.path, current.modified) });
     return () => { live = false; };
   }, [current?.path, current?.modified]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1299,8 +1312,9 @@ export default function App() {
       {dialog?.kind === 'updates' && <UpdatesDialog onClose={() => setDialog(null)} beforeInstall={(then) => guard(() => { flushRotation.current().then(then); })} />}
       {dialog?.kind === 'settings' && (
         <SettingsDialog onClose={() => setDialog(null)} theme={theme} onTheme={setTheme} film={film} onFilm={setFilm}
-          prefs={prefs} onPrefs={setPrefs} onCheckUpdates={() => setDialog({ kind: 'updates' })} />
+          prefs={prefs} onPrefs={setPrefs} onCheckUpdates={() => setDialog({ kind: 'updates' })} onProblems={() => setDialog({ kind: 'problems' })} />
       )}
+      {dialog?.kind === 'problems' && <ProblemsDialog onClose={() => setDialog(null)} />}
       {dialog?.kind === 'trash' && (
         <Dialog title={`Move ${baseName(dialog.path)} to the Recycle Bin?`} onCancel={() => setDialog(null)} actions={<>
           <span className="gz-spacer" />
