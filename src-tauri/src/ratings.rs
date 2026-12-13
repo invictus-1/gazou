@@ -2,15 +2,22 @@
 //!
 //! They're kept in Gazou's own data folder (ratings.json), by folder and file name, and never
 //! written into the photos themselves.
+//!
+//! Every open Gazou window is its own program, and they all use this one file. So a change is made by
+//! one window at a time (`locked`), to what the file holds at that moment, and it only touches what
+//! was really changed: a star given here never undoes a pick given there.
 
 use crate::problem_list::Problem;
 use crate::problems::Detail;
 use crate::trouble::note;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager};
 
 /// flag: 0 none, 1 pick, 2 reject; stars: 0..=5.
 #[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Debug)]
@@ -27,36 +34,210 @@ struct Store {
     folders: HashMap<String, HashMap<String, Rating>>,
 }
 
-/// When ratings.json was last written, and its size. Every open Gazou window is its own program, so
-/// another one may have changed the file.
-type Stamp = Option<(std::time::SystemTime, u64)>;
-fn stamp(p: &Path) -> Stamp {
-    let m = std::fs::metadata(p).ok()?;
-    Some((m.modified().ok()?, m.len()))
+impl Store {
+    fn get(&self, (dir, name): &(String, String)) -> Rating {
+        self.folders.get(dir).and_then(|f| f.get(name)).copied().unwrap_or_default()
+    }
+
+    fn set(&mut self, (dir, name): &(String, String), r: Rating) {
+        let f = self.folders.entry(dir.clone()).or_default();
+        if r == Rating::default() {
+            f.remove(name);
+        } else {
+            f.insert(name.clone(), Rating { flag: r.flag.min(2), stars: r.stars.min(5) });
+        }
+        if f.is_empty() {
+            self.folders.remove(dir);
+        }
+    }
 }
 
-#[derive(Default)]
-pub struct Ratings(Mutex<Option<(Stamp, Store)>>);
+// ---- the file --------------------------------------------------------------------------
 
-fn unread(e: std::io::Error) -> String {
+/// How long a change waits for a program that has the file open, and how long for other Gazou windows, which are
+/// done in a moment but may be many. Right after that was too long, the next changes are tried too, but wait less:
+/// a row of stars mustn't take a minute to fail.
+const FOR_A_PROGRAM: [Duration; 2] = [Duration::from_secs(3), Duration::from_millis(250)];
+const FOR_A_WINDOW: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(2)];
+/// When it was too long.
+static IN_THE_WAY: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn in_the_way() -> MutexGuard<'static, Option<Instant>> {
+    IN_THE_WAY.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Tries again for a moment if another program is using the file, a backup or an antivirus for example.
+fn patiently<T>(work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    waiting(FOR_A_PROGRAM, work)
+}
+
+fn waiting<T>([long, less]: [Duration; 2], mut work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    const ACCESS_DENIED: i32 = 5;
+    const SHARING_VIOLATION: i32 = 32;
+    const LOCK_VIOLATION: i32 = 33;
+    const DELETE_PENDING: i32 = 303;
+    const USER_MAPPED_FILE: i32 = 1224; // what a scanner looking at the file can cause
+    let just_now = in_the_way().is_some_and(|t| t.elapsed() < Duration::from_secs(10));
+    let (start, most) = (Instant::now(), if just_now { less } else { long });
+    loop {
+        match work() {
+            Err(e) if matches!(e.raw_os_error(), Some(ACCESS_DENIED | SHARING_VIOLATION | LOCK_VIOLATION | DELETE_PENDING | USER_MAPPED_FILE)) => {
+                if start.elapsed() >= most {
+                    *in_the_way() = Some(Instant::now());
+                    return Err(e);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            done => return done,
+        }
+    }
+}
+
+/// Within this Gazou: first come, first served, so that only one of its changes at a time competes with
+/// those of other windows.
+static OURS: Mutex<()> = Mutex::new(());
+
+/// Only one Gazou at a time has this: the file can't be opened twice. Windows lets go of it by itself when
+/// a Gazou ends, however it ends.
+fn locked(file: &Path) -> io::Result<(File, MutexGuard<'static, ()>)> {
+    let ours = OURS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(d) = file.parent() {
+        fs::create_dir_all(d)?;
+    }
+    let mut how = File::options();
+    how.write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut how, 0);
+    Ok((waiting(FOR_A_WINDOW, || how.open(file.with_extension("lock")))?, ours))
+}
+
+fn unread(e: io::Error) -> String {
     note(Problem::RatingsRead, &e);
     format!("Couldn't read your picks and stars. {e}")
 }
 
-fn read(p: &Path) -> Result<Store, String> {
-    match std::fs::read(p) {
-        Ok(b) => serde_json::from_slice(&b).or_else(|_| {
-            // Damaged: kept aside rather than written over. If that can't be done now, it's left alone.
-            match std::fs::rename(p, p.with_extension("damaged.json")) {
-                Ok(()) => note(Problem::RatingsDamaged, Detail::None),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(unread(e)),
-            }
-            Ok(Store::default())
-        }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Store::default()),
-        Err(e) => Err(unread(e)),
+fn unsaved(e: io::Error) -> String {
+    note(Problem::RatingsSave, &e);
+    format!("Couldn't save your picks and stars. {e}")
+}
+
+/// What the file holds. None if it's damaged.
+fn read(file: &Path) -> io::Result<Option<Store>> {
+    match patiently(|| fs::read(file)) {
+        Ok(b) => Ok(serde_json::from_slice(&b).ok()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Some(Store::default())),
+        Err(e) => Err(e),
     }
+}
+
+/// The same, with a damaged file kept aside rather than written over. If that can't be done now, it's left
+/// alone. Call it with the lock, so that nobody else is changing the file.
+fn read_or_begin(file: &Path) -> io::Result<Store> {
+    if let Some(store) = read(file)? {
+        return Ok(store);
+    }
+    patiently(|| keep_aside(file, file))?;
+    note(Problem::RatingsDamaged, Detail::None);
+    Ok(Store::default())
+}
+
+/// Gives a damaged file the first free name: ratings.damaged-1.json, ratings.damaged-2.json and so on.
+/// Never one that is taken. `file`: what the names are made from.
+fn keep_aside(damaged: &Path, file: &Path) -> io::Result<()> {
+    for n in 1..10_000 {
+        match rename_new(damaged, &file.with_extension(format!("damaged-{n}.json"))) {
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            done => return done,
+        }
+    }
+    Err(ErrorKind::AlreadyExists.into())
+}
+
+/// Renames a file, and fails if the new name is taken. (`fs::rename` would replace the other file.)
+#[cfg(windows)]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (a, b) = (wide(from), wide(to));
+    match unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileExW(a.as_ptr(), b.as_ptr(), 0) } {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+#[cfg(not(windows))]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    fs::hard_link(from, to)?;
+    fs::remove_file(from)
+}
+
+/// Writes the whole file beside the old one and only then puts it in its place. If Gazou or the PC stops on
+/// the way, or the disk is full, the old one is still there. Call it with the lock.
+fn save(file: &Path, store: &Store) -> io::Result<()> {
+    let bytes = serde_json::to_vec(store)?;
+    let new = file.with_extension("tmp");
+    let done = (|| {
+        let mut f = patiently(|| File::create(&new))?;
+        f.write_all(&bytes)?;
+        f.sync_all()?;
+        drop(f);
+        patiently(|| fs::rename(&new, file))
+    })();
+    if done.is_err() {
+        let _ = fs::remove_file(&new);
+    }
+    done
+}
+
+/// Makes a change to what the file holds now. Nothing is written if nothing changed.
+fn change<T>(file: &Path, f: impl FnOnce(&mut Store) -> T) -> Result<T, String> {
+    let _lock = locked(file).map_err(unsaved)?;
+    let mut store = read_or_begin(file).map_err(|e| {
+        note(Problem::RatingsRead, &e);
+        format!("Couldn't save your picks and stars, because their file couldn't be read. {e}")
+    })?;
+    let before = store.folders.clone();
+    let out = f(&mut store);
+    if store.folders != before {
+        save(file, &store).map_err(unsaved)?;
+    }
+    *in_the_way() = None;
+    Ok(out)
+}
+
+/// Every damaged file that was kept aside, with the time it was last written.
+fn kept_aside(file: &Path) -> Vec<Damaged> {
+    // Up to 0.7.0 there was only this name, and the next damaged file replaced it. An older Gazou may still be
+    // open, so it gets a name of its own too.
+    let old = file.with_extension("damaged.json");
+    if old.symlink_metadata().is_ok() {
+        let _ = keep_aside(&old, file);
+    }
+    let names = file.parent().and_then(|d| fs::read_dir(d).ok()).into_iter().flatten().flatten();
+    let mut all: Vec<_> = names
+        .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("ratings.damaged") && n.ends_with(".json")))
+        .map(|e| Damaged {
+            written: e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64),
+            path: e.path().to_string_lossy().into_owned(),
+        })
+        .collect();
+    all.sort_by(|a, b| (a.written, &a.path).cmp(&(b.written, &b.path)));
+    all
+}
+
+// ---- for the page ----------------------------------------------------------------------
+
+#[derive(Serialize, PartialEq, Debug)]
+pub struct Damaged {
+    path: String,
+    written: u64,
+}
+
+#[derive(Serialize)]
+pub struct Marks {
+    /// In the folder asked for, by lower-cased file name.
+    marks: HashMap<String, Rating>,
+    /// Files with picks and stars that were damaged and kept aside. The page says so once for each.
+    damaged: Vec<Damaged>,
 }
 
 fn file_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -71,55 +252,216 @@ fn key(p: &str) -> String {
     p.trim_end_matches(['\\', '/']).replace('/', "\\").to_lowercase()
 }
 
-fn split(path: &str) -> Option<(String, String)> {
+fn split(path: &str) -> Result<(String, String), String> {
     let p = Path::new(path);
-    Some((key(&p.parent()?.to_string_lossy()), p.file_name()?.to_string_lossy().to_lowercase()))
+    let parts = p.parent().zip(p.file_name()).ok_or("Not a file")?;
+    Ok((key(&parts.0.to_string_lossy()), parts.1.to_string_lossy().to_lowercase()))
 }
 
-fn with<T>(app: &AppHandle, state: &Ratings, f: impl FnOnce(&mut Store, &Path) -> T) -> Result<T, String> {
-    let mut guard = state.0.lock().unwrap_or_else(|e| e.into_inner());
-    let p = file_path(app)?;
-    let now = stamp(&p);
-    let store = match guard.take() {
-        Some((was, store)) if was == now => store,
-        _ => read(&p)?,
+fn marks(file: &Path, folder: &str) -> Result<Marks, String> {
+    // Reading needs no lock: a new file takes the old one's place in one go.
+    let store = match read(file).map_err(unread)? {
+        Some(store) => store,
+        None => {
+            let _lock = locked(file).map_err(unread)?;
+            read_or_begin(file).map_err(unread)?
+        }
     };
-    let (was, store) = guard.insert((now, store));
-    let out = f(store, &p);
-    *was = stamp(&p);
-    Ok(out)
+    Ok(Marks { marks: store.folders.get(&key(folder)).cloned().unwrap_or_default(), damaged: kept_aside(file) })
 }
 
-/// Ratings in `folder`, by lower-cased file name.
-#[tauri::command]
-pub fn ratings(app: AppHandle, state: State<Ratings>, folder: String) -> Result<HashMap<String, Rating>, String> {
-    with(&app, &state, |s, _| s.folders.get(&key(&folder)).cloned().unwrap_or_default())
+// The page asks for changes one after the other (`marksQueue` in App.tsx), so they land in order.
+
+#[tauri::command(async)]
+pub fn ratings(app: AppHandle, folder: String) -> Result<Marks, String> {
+    marks(&file_path(&app)?, &folder)
 }
 
-#[tauri::command]
-pub fn set_rating(app: AppHandle, state: State<Ratings>, path: String, rating: Rating) -> Result<(), String> {
-    let (dir, name) = split(&path).ok_or("Not a file")?;
-    with(&app, &state, |s, file| {
-        let f = s.folders.entry(dir.clone()).or_default();
-        if rating == Rating::default() {
-            f.remove(&name);
-            if f.is_empty() {
-                s.folders.remove(&dir);
-            }
-        } else {
-            f.insert(name, Rating { flag: rating.flag.min(2), stars: rating.stars.min(5) });
+/// Sets the pick, the stars or both, and leaves the other as it is. Returns what it has now.
+#[tauri::command(async)]
+pub fn change_rating(app: AppHandle, path: String, flag: Option<u8>, stars: Option<u8>) -> Result<Rating, String> {
+    let at = split(&path)?;
+    change(&file_path(&app)?, |s| {
+        let was = s.get(&at);
+        s.set(&at, Rating { flag: flag.unwrap_or(was.flag), stars: stars.unwrap_or(was.stars) });
+        s.get(&at)
+    })
+}
+
+/// Forgets a file's pick and stars, and returns them.
+#[tauri::command(async)]
+pub fn take_rating(app: AppHandle, path: String) -> Result<Rating, String> {
+    let at = split(&path)?;
+    change(&file_path(&app)?, |s| {
+        let was = s.get(&at);
+        s.set(&at, Rating::default());
+        was
+    })
+}
+
+/// A file was moved: its stars go along, and it gets this flag. Returns what it had.
+#[tauri::command(async)]
+pub fn move_rating(app: AppHandle, from: String, to: String, flag: u8) -> Result<Rating, String> {
+    let (from, to) = (split(&from)?, split(&to)?);
+    change(&file_path(&app)?, |s| {
+        let was = s.get(&from);
+        s.set(&from, Rating::default());
+        s.set(&to, Rating { flag, ..was });
+        was
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::{Child, Command};
+
+    fn folder(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("gazou-ratings-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+    fn at(n: &str) -> (String, String) {
+        ("c:\\made up".into(), n.into())
+    }
+    fn star(file: &Path, n: &str, stars: u8) -> Result<(), String> {
+        change(file, |s| {
+            let was = s.get(&at(n));
+            s.set(&at(n), Rating { stars, ..was })
+        })
+    }
+    fn names(d: &Path) -> Vec<String> {
+        let mut v: Vec<_> = fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn reads_what_0_7_0_wrote_and_writes_the_same_kind_of_file() {
+        let d = folder("old");
+        let f = d.join("ratings.json");
+        fs::write(&f, r#"{"folders":{"c:\\made up":{"a.jpg":{"flag":1,"stars":4},"b.jpg":{"stars":2}}}}"#).unwrap();
+        star(&f, "b.jpg", 3).unwrap();
+        let m = marks(&f, "C:/Made up/").unwrap();
+        assert_eq!((m.marks["a.jpg"], m.marks["b.jpg"]), (Rating { flag: 1, stars: 4 }, Rating { flag: 0, stars: 3 }));
+        let raw: serde_json::Value = serde_json::from_slice(&fs::read(&f).unwrap()).unwrap();
+        assert_eq!(raw, serde_json::json!({"folders": {"c:\\made up": {"a.jpg": {"flag": 1, "stars": 4}, "b.jpg": {"flag": 0, "stars": 3}}}}));
+        // Nothing left of a picture without marks.
+        change(&f, |s| { s.set(&at("a.jpg"), Rating::default()); s.set(&at("b.jpg"), Rating::default()) }).unwrap();
+        assert_eq!(fs::read(&f).unwrap(), br#"{"folders":{}}"#);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn every_damaged_file_is_kept() {
+        let d = folder("damaged");
+        let f = d.join("ratings.json");
+        fs::write(d.join("ratings.damaged.json"), "from 0.7.0").unwrap();
+        for (n, broken) in ["", "{\"folders\":{\"c:", "\0\0\0\0"].into_iter().enumerate() {
+            fs::write(&f, broken).unwrap();
+            // Found while reading or while changing.
+            if n == 1 { star(&f, "a.jpg", 1).unwrap() } else { assert!(marks(&f, "x").unwrap().marks.is_empty()) }
+            assert_eq!(fs::read_to_string(d.join(format!("ratings.damaged-{}.json", [1, 3, 4][n]))).unwrap(), broken);
         }
-        // Written while still holding the lock, so two quick changes can't land out of order.
-        let bytes = serde_json::to_vec(s).map_err(|e| e.to_string())?;
-        let failed = |e: std::io::Error| {
-            note(Problem::RatingsSave, &e);
-            e.to_string()
+        // The one 0.7.0 kept was given a name of its own, where a 0.7.0 that is still open can't replace it.
+        assert_eq!(marks(&f, "x").unwrap().damaged.len(), 4);
+        assert!(!d.join("ratings.damaged.json").exists());
+        assert_eq!(fs::read_to_string(d.join("ratings.damaged-2.json")).unwrap(), "from 0.7.0");
+        // A healthy one is never moved.
+        star(&f, "a.jpg", 2).unwrap();
+        assert_eq!(marks(&f, "c:\\made up").unwrap().damaged.len(), 4);
+        // Held by another program that doesn't let go: left alone, and nothing new is begun.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::write(&f, "broken").unwrap();
+            let held = File::options().read(true).share_mode(1).open(&f).unwrap();
+            assert!(star(&f, "a.jpg", 3).unwrap_err().ends_with("(os error 32)"));
+            // The next ones behind it are tried too, but don't take as long.
+            let start = Instant::now();
+            assert!(star(&f, "a.jpg", 3).is_err() && start.elapsed() < Duration::from_secs(1));
+            drop(held);
+            assert_eq!(fs::read_to_string(&f).unwrap(), "broken");
+            star(&f, "a.jpg", 3).unwrap();
+            // Let go of in time: nobody notices.
+            fs::write(&f, "broken").unwrap();
+            let held = File::options().read(true).share_mode(1).open(&f).unwrap();
+            std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(400)); drop(held) });
+            star(&f, "a.jpg", 4).unwrap();
+        }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn if_saving_fails_the_old_file_stays() {
+        let d = folder("fails");
+        let f = d.join("ratings.json");
+        star(&f, "a.jpg", 4).unwrap();
+        let before = fs::read(&f).unwrap();
+        fs::create_dir(d.join("ratings.tmp")).unwrap();
+        assert!(star(&f, "b.jpg", 1).is_err());
+        assert_eq!(fs::read(&f).unwrap(), before);
+        fs::remove_dir(d.join("ratings.tmp")).unwrap();
+        // What a Gazou that ended in the middle left behind isn't in the way.
+        fs::write(d.join("ratings.tmp"), "{\"fold").unwrap();
+        star(&f, "b.jpg", 1).unwrap();
+        assert_eq!(names(&d), ["ratings.json", "ratings.lock"]);
+        assert_eq!(marks(&f, "c:\\made up").unwrap().marks.len(), 2);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// Not a test of its own: the other programs of the next test.
+    #[test]
+    #[ignore = "started by many_programs_at_once"]
+    fn one_of_many_programs() {
+        let (Ok(f), Ok(who)) = (std::env::var("GAZOU_TEST_RATINGS"), std::env::var("GAZOU_TEST_WHO")) else { return };
+        let f = Path::new(&f);
+        for n in 0..60u8 {
+            star(f, &format!("{who}-{n}.jpg"), n % 5 + 1).unwrap();
+            // One picture that all of them change: this one its stars, that one its flag.
+            change(f, |s| {
+                let was = s.get(&at("shared.jpg"));
+                s.set(&at("shared.jpg"), if who == "0" { Rating { flag: 1, ..was } } else { Rating { stars: 5, ..was } });
+            })
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn many_programs_at_once() {
+        let d = folder("many");
+        let f = d.join("ratings.json");
+        let start = |who: &str| -> Child {
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", "--nocapture", "ratings::tests::one_of_many_programs"])
+                .env("GAZOU_TEST_RATINGS", &f)
+                .env("GAZOU_TEST_WHO", who)
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
         };
-        if let Some(d) = file.parent() {
-            std::fs::create_dir_all(d).map_err(failed)?;
+        let mut all: Vec<_> = (0..4).map(|n| start(&n.to_string())).collect();
+        // Others are ended in the middle of it, as Task Manager would.
+        for n in 0..12 {
+            let mut c = start(&format!("ended{n}"));
+            std::thread::sleep(Duration::from_millis(40 + n * 9));
+            let _ = c.kill();
+            c.wait().unwrap();
+            // The file is whole at every moment.
+            assert!(read(&f).unwrap().is_some());
         }
-        let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
-        std::fs::write(&tmp, bytes).map_err(failed)?;
-        std::fs::rename(&tmp, file).map_err(failed)
-    })?
+        for c in &mut all {
+            assert!(c.wait().unwrap().success());
+        }
+        let m = marks(&f, "c:\\made up").unwrap();
+        for who in 0..4 {
+            for n in 0..60 {
+                assert_eq!(m.marks.get(&format!("{who}-{n}.jpg")).map(|r| r.stars), Some(n % 5 + 1), "{who}-{n}");
+            }
+        }
+        assert_eq!(m.marks["shared.jpg"], Rating { flag: 1, stars: 5 });
+        assert!(m.damaged.is_empty());
+        fs::remove_dir_all(&d).unwrap();
+    }
 }

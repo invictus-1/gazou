@@ -80,7 +80,7 @@ No ads, no account, no cloud, no waiting.
 <img src="docs/screenshots/setup.jpg" alt="Gazou Setup: welcome, installing and done screens" width="900" />
 </div>
 
-Gazou appears in the Start menu, in **Open with**, and in **Settings → Apps**, where you can uninstall it like any other app.
+Gazou appears in the Start menu, in **Open with**, and in **Settings → Apps**, where you can uninstall it like any other app. Your settings, picks and stars stay unless you tick the box that removes them too.
 
 If your PC is missing WebView2, Setup offers to get it from Microsoft.
 
@@ -172,9 +172,10 @@ npm run tauri dev -- -- "C:\path\to\photo.jpg"
 cargo test --manifest-path src-tauri/Cargo.toml
 npx tauri build --no-bundle
 node tests/e2e/run.mjs src-tauri/target/release/gazou.exe
+node tests/e2e/marks.mjs src-tauri/target/release/gazou.exe
 ```
 
-The Rust tests cover lossless rotation, RAW preview extraction and photo-information handling. `tests/e2e/run.mjs` starts the built app on a copy of `tests/fixtures/` (synthetic photos, a stand-in RAW file and a HEIC) with its own profile, and drives it over the WebView2 debugging port: opening, sorting, rotating, RAW and HEIC, ratings and filters, markup, saving, export, the colour picker, compare and the Recycle Bin. Set `GAZOU_E2E_CLIPBOARD=1` to include the copy and paste checks, which use the clipboard. GitHub Actions runs all of it on every push ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) and before every release.
+The Rust tests cover lossless rotation, RAW preview extraction and photo-information handling. `tests/e2e/run.mjs` starts the built app on a copy of `tests/fixtures/` (synthetic photos, a stand-in RAW file and a HEIC) with its own profile, and drives it over the WebView2 debugging port: opening, sorting, rotating, RAW and HEIC, ratings and filters, markup, saving, export, the colour picker, compare and the Recycle Bin. Set `GAZOU_E2E_CLIPBOARD=1` to include the copy and paste checks, which use the clipboard. `tests/e2e/marks.mjs` gives picks and stars in two windows at once, ends one while it saves, and damages their file. GitHub Actions runs all of it on every push ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) and before every release.
 
 ### Build the installer
 
@@ -215,7 +216,7 @@ Updates are signed with the suite's minisign key, which stays on the maintainer'
 - `src/Stage.tsx`: fit, zoom and pan; `src/Crop.tsx`: crop box; `src/Filmstrip.tsx`: thumbnails
 - `src/edit.ts`: the edit maths, shared by the on-screen preview and the saved file; `src/marks.ts`: markup shapes, drawn on screen and into the saved file
 - `src/Markup.tsx`, `src/Compare.tsx`, `src/Export.tsx`, `src/Histogram.tsx`: markup, compare, export and histogram
-- `tests/e2e/run.mjs`, `tests/fixtures/`: end-to-end tests; `winget/`: Windows Package Manager manifests
+- `tests/e2e/`, `tests/fixtures/`: end-to-end tests; `winget/`: Windows Package Manager manifests
 - `src/ui/`: the design system's components in TypeScript
 - `installer/src-tauri/src/main.rs`: Gazou Setup (copy, file-type registration, shortcuts, uninstall); `forget.rs`: what the uninstaller does with Gazou's own data; `installer/ui/`: its animated screens
 - `docs/screenshots/`: the pictures in this README, taken from the real app with generated sample landscapes

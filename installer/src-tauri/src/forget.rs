@@ -78,7 +78,7 @@ pub fn forget(data: &[PathBuf], all: bool, admin: bool) -> String {
             }
         }
         if fs::symlink_metadata(dir).is_ok() {
-            left += &format!("Some of Gazou's settings couldn't be deleted. You can delete the folder {} yourself. ", dir.display());
+            left += &format!("Some of what Gazou kept couldn't be deleted. You can delete the folder {} yourself. ", dir.display());
         } else if link {
             left += &format!("{} only led to another folder through a link. The link is gone, and what it led to is still there. ", dir.display());
         }

@@ -38,6 +38,10 @@ export const viewUrl = async (e: Entry): Promise<string> =>
 export type SortBy = 'windows' | 'name' | 'taken' | 'modified' | 'size' | 'type';
 export type Sort = { by: SortBy; desc: boolean };
 export type Rating = { flag: 0 | 1 | 2; stars: number };
+/** A file with picks and stars that was damaged and kept aside. */
+export type Damaged = { path: string; written: number };
+/** A folder's picks and stars by lower-cased file name, and every damaged file there is. */
+export type Marks = { marks: Record<string, Rating>; damaged: Damaged[] };
 export type Keep = 'all' | 'nolocation' | 'none';
 
 export const api = {
@@ -57,8 +61,13 @@ export const api = {
   pasteClipboard: () => invoke<string | null>('paste_clipboard'),
   appPaths: () => invoke<{ pasted: string; pictures: string | null }>('app_paths'),
   openStore: (codec: 'heif' | 'hevc' | 'raw') => invoke<void>('open_store', { codec }),
-  ratings: (folder: string) => invoke<Record<string, Rating>>('ratings', { folder }),
-  setRating: (path: string, rating: Rating) => invoke<void>('set_rating', { path, rating }),
+  ratings: (folder: string) => invoke<Marks>('ratings', { folder }),
+  /** Sets the pick, the stars or both, and leaves the other as it is. Returns what it has now. */
+  changeRating: (path: string, change: Partial<Rating>) => invoke<Rating>('change_rating', { path, ...change }),
+  /** Forgets a file's pick and stars, and returns them. */
+  takeRating: (path: string) => invoke<Rating>('take_rating', { path }),
+  /** A file was moved: its stars go along, and it gets this flag. Returns what it had. */
+  moveRating: (from: string, to: string, flag: number) => invoke<Rating>('move_rating', { from, to, flag }),
   /** Starts dragging the file out to another app; resolves when it's dropped (true) or cancelled. */
   dragOut: (path: string) => invoke<boolean>('drag_out', { path }),
   /** Fails with 'no-bin', deleting nothing, when the drive has no Recycle Bin. */

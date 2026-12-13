@@ -3,7 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import {
-  api, baseName, serveFolder, canEdit, canRotateOnDisk, dirName, Entry, errText, ext, fileUrl, Folder, formatBytes, formatDate, Info,
+  api, baseName, serveFolder, canEdit, canRotateOnDisk, Damaged, dirName, Entry, errText, ext, fileUrl, Folder, formatBytes, formatDate, Info,
   Keep, needsConvert, RAW, Rating, Sort, viewUrl,
 } from './api';
 import { Adjust, Edits, encode, hasGeometry, isDirty, NO_EDITS, Rect, renderGeometry, saveableExt } from './edit';
@@ -19,6 +19,7 @@ import { UpdatesDialog, useAutoUpdateCheck } from './Updates';
 import { isLightTheme, isTheme, SettingsDialog, SORTS, Theme } from './Settings';
 import { loadPrefs, Prefs, savePrefs } from './prefs';
 import { ProblemsDialog } from './Problems';
+import { DamagedDialog } from './Damaged';
 import {
   Button, ContextMenu, Dialog, EmptyState, FileTitle, Icon, IconButton, Kbd, MenuItem, MetaList, Panel, PanelSection,
   SegmentedControl, Slider, Toast, Toolbar, ToolbarDivider, ZoomControl,
@@ -67,6 +68,8 @@ const ls = {
   get: <T,>(k: string, d: T): T => { try { const v = localStorage.getItem('gazou.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set: (k: string, v: unknown) => localStorage.setItem('gazou.' + k, JSON.stringify(v)),
 };
+/** The damaged files with picks and stars that someone was already told about (ls 'toldDamaged'). */
+const damagedKey = (d: Damaged) => `${d.written} ${baseName(d.path)}`;
 const dirKey = (d: string) => d.replace(/[\\/]+$/, '').toLowerCase();
 
 const rotateRectCW = (r: Rect): Rect => ({ x: 1 - (r.y + r.h), y: r.x, w: r.h, h: r.w });
@@ -99,7 +102,12 @@ export default function App() {
   const index = found >= 0 ? found : Math.min(lastIndex.current, files.length - 1);
   if (found >= 0) lastIndex.current = found;
   const current: Entry | undefined = index >= 0 ? files[index] : undefined;
-  useEffect(() => { if (found < 0 && current) setCurPath(current.path); }, [found, current?.path]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (found >= 0 || !current) return;
+    // Edits belong to the image they were made on, never to its neighbour.
+    if (curPath && editingRef.current) { resetEdits(); say(`${baseName(curPath)} isn't in this folder any more, so your unsaved changes to it are gone too.`, 'danger'); }
+    setCurPath(current.path);
+  }, [found, current?.path]); // eslint-disable-line react-hooks/exhaustive-deps
   const curKey = current ? `${current.path}|${current.modified}` : '';
   const filesRef = useRef(allFiles);
   filesRef.current = allFiles;
@@ -152,6 +160,14 @@ export default function App() {
   const [toast, setToast] = useState<ToastState | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
+  // Damaged files with picks and stars, until someone has closed the dialog that says so.
+  const [damaged, setDamaged] = useState<Damaged[]>([]);
+  const tellDamaged = !dialog && damaged.length > 0;
+  const damagedLater = useRef(new Set<string>());
+  const toldDamaged = () => {
+    ls.set('toldDamaged', [...new Set([...ls.get<string[]>('toldDamaged', []), ...damaged.map(damagedKey)])].slice(-50));
+    setDamaged([]);
+  };
   const [dragOver, setDragOver] = useState(false);
   const [recent, setRecent] = useState<string[]>(() => ls.get('recent', []));
   const [paths, setPaths] = useState<{ pasted: string; pictures: string | null }>({ pasted: '', pictures: null });
@@ -159,6 +175,13 @@ export default function App() {
   useEffect(() => { api.wantsSettings().then((y) => { if (y) setDialog({ kind: 'settings' }); }).catch(() => {}); }, []);
 
   const dirty = isDirty(edits);
+  const dirtyRef = useRef(false);
+  dirtyRef.current = dirty;
+  const editing = dirty || cropMode;
+  const editingRef = useRef(false);
+  editingRef.current = editing;
+  const shownRef = useRef({ filter, curPath });
+  shownRef.current = { filter, curPath };
   const path = current?.path ?? '';
   const isPasted = (p: string) => !!paths.pasted && dirKey(dirName(p)) === dirKey(paths.pasted);
 
@@ -201,6 +224,73 @@ export default function App() {
   const guardRef = useRef<(then: () => void) => void>((then) => then());
   // The folder last opened, set as soon as it's opened (state only catches up on the next render).
   const openedFolder = useRef('');
+  // Picks and stars are shown at once and saved behind it, one change after the other. Other Gazou windows
+  // change them too, so what is really in the file is read again after that.
+  // `asked` counts reads and changes, `failed` the changes that couldn't be saved.
+  const marksQueue = useRef<{
+    last: Promise<unknown>; waiting: number; asked: number; failed: number; corrected: number; error?: unknown; unread?: string; read?: { at: string; marks: Record<string, Rating> };
+  }>({ last: Promise.resolve(), waiting: 0, asked: 0, failed: 0, corrected: 0 });
+  const readMarks = useCallback(async () => {
+    const q = marksQueue.current, n = ++q.asked, at = openedFolder.current, failed = q.failed;
+    if (q.waiting) return; // read when those are done
+    try {
+      const r = await api.ratings(at);
+      q.unread = undefined; q.read = { at, marks: r.marks };
+      const told = ls.get<string[]>('toldDamaged', []);
+      setDamaged((old) => {
+        const now = r.damaged.filter((d) => !told.includes(damagedKey(d)) && !damagedLater.current.has(damagedKey(d)));
+        return now.length || old.length ? now : old;
+      });
+    } catch (e) {
+      // Said once for a folder, not each time someone comes back to this window.
+      if (q.unread !== at && failed === q.corrected) say(errText(e), 'danger');
+      q.unread = at;
+      if (failed === q.corrected) return;
+      // What couldn't be saved mustn't stay on screen: back to what was read last.
+      if (q.read?.at !== at) q.read = { at, marks: {} };
+    }
+    if (n !== q.asked || at !== openedFolder.current) return; // something changed meanwhile
+    q.corrected = failed;
+    const marks = { ...q.read.marks };
+    const { filter, curPath } = shownRef.current, key = baseName(curPath).toLowerCase();
+    const keep = editingRef.current && filter !== 'all';
+    setRatings((old) => {
+      // The image being edited stays in the filtered list until that is done.
+      if (keep && !matches(filter, marks[key])) { if (old[key]) marks[key] = old[key]; else delete marks[key]; }
+      return JSON.stringify(old) === JSON.stringify(marks) ? old : marks;
+    });
+  }, [say]);
+  /** `matters`: false if nobody loses anything when it fails. */
+  const changeMarks = <T,>(job: () => Promise<T>, matters = true): Promise<T> => {
+    const q = marksQueue.current;
+    q.waiting++; q.asked++;
+    const run = q.last.then(job);
+    q.last = run.then(() => {}, (e) => { if (matters) { q.failed++; q.error = e; } }).then(() => { if (!--q.waiting) readMarks(); });
+    return run;
+  };
+  /** What was just saved counts as read: the next read may fail. */
+  const marksKnown = (p: string, r: Rating) => {
+    const { read } = marksQueue.current;
+    if (read && dirKey(read.at) === dirKey(dirName(p))) read.marks = { ...read.marks, [baseName(p).toLowerCase()]: r };
+  };
+  /** Waits until every pick and star is saved. If one couldn't be, it says so with this advice, and gives false. */
+  const marksSaved = async (advice: string) => {
+    const q = marksQueue.current, failed = q.failed;
+    const slow = window.setTimeout(() => say('Saving your picks and stars…'), 500);
+    while (q.waiting) await q.last;
+    clearTimeout(slow);
+    if (q.failed === failed) return true;
+    say(`${errText(q.error)} ${advice}`, 'danger');
+    return false;
+  };
+  const marksSavedRef = useRef(marksSaved);
+  marksSavedRef.current = marksSaved;
+  useEffect(() => { if (!editing) readMarks(); }, [editing, readMarks]);
+  useEffect(() => {
+    const un = getCurrentWindow().onFocusChanged(({ payload }) => { if (payload) readMarks(); });
+    return () => { un.then((f) => f()); };
+  }, [readMarks]);
+
   const openFolder = useCallback(async (listing: Promise<Folder | null>) => {
     try {
       const f = await listing;
@@ -213,7 +303,7 @@ export default function App() {
       setZoom(null); setEdits(NO_EDITS); setCropMode(false); setMarkTool(null); setCompare(null); setMenu(null);
       history.current = { undo: [], redo: [], lastKey: '', lastAt: 0 };
       setRatings({});
-      api.ratings(f.folder).then((r) => { if (openedFolder.current === f.folder) setRatings(r); }, (e) => say(errText(e), 'danger'));
+      readMarks();
       // The Pasted working folder isn't worth listing under Recent.
       if (!paths.pasted || dirKey(f.folder) !== dirKey(paths.pasted)) {
         const r = [f.folder, ...ls.get<string[]>('recent', []).filter((x) => x.toLowerCase() !== f.folder.toLowerCase())].slice(0, 5);
@@ -229,8 +319,12 @@ export default function App() {
   const refreshList = useCallback(async () => {
     if (!folder) return;
     try {
-      let f: Folder, n: number;
-      do { n = changes.current; f = await api.listFolder(folder, sortRef.current); } while (n !== changes.current);
+      let f!: Folder, n: number;
+      const list = async () => { do { n = changes.current; f = await api.listFolder(folder, sortRef.current); } while (n !== changes.current); };
+      await list();
+      // A program that is just replacing the file can leave it missing for a moment. Its edits would go with it.
+      const { curPath } = shownRef.current;
+      if (editingRef.current && !f!.files.some((x) => x.path === curPath)) { await new Promise((r) => setTimeout(r, 500)); await list(); }
       if (dirKey(openedFolder.current) !== dirKey(f.folder)) return; // another folder was opened meanwhile
       serveFolder(f);
       setAllFiles((old) => {
@@ -662,18 +756,23 @@ export default function App() {
   }, [files, curPath, resetEdits]);
 
   /** Forgets a file's pick and stars (another file may get its name later), and returns them. */
-  const dropRating = (p: string): Rating => {
+  const dropRating = (p: string): Promise<Rating> => {
     const key = baseName(p).toLowerCase();
-    const before = ratings[key] ?? NO_RATING;
-    if (before.flag || before.stars) {
-      api.setRating(p, NO_RATING).catch(() => {});
-      setRatings((rs) => { const n = { ...rs }; delete n[key]; return n; });
-    }
-    return before;
+    const shown = ratings[key] ?? NO_RATING;
+    setRatings((rs) => { if (!rs[key]) return rs; const n = { ...rs }; delete n[key]; return n; });
+    const marked = !!(shown.flag || shown.stars);
+    const taken = changeMarks(() => api.takeRating(p), marked);
+    taken.then(() => marksKnown(p, NO_RATING), (e) => { if (marked) say(errText(e), 'danger'); });
+    return taken.catch(() => shown);
   };
-  const restore = async (p: string, before: Rating) => {
-    await api.restoreFromTrash(p);
-    if (before.flag || before.stars) await api.setRating(p, before).catch(() => {});
+  const restore = async (p: string, before: Promise<Rating>) => {
+    // Someone may have brought it back by hand. Then it gets its pick and stars all the same.
+    const failed = await api.restoreFromTrash(p).then(() => null, (e) => ({ e }));
+    const r = await before;
+    if ((r.flag || r.stars) && (!failed || await api.fileInfo(p).then(() => true, () => false))) {
+      await changeMarks(() => api.changeRating(p, r)).catch((e) => say(errText(e), 'danger'));
+    }
+    if (failed) throw failed.e;
   };
   const del = async (p: string, done = 'Moved to Recycle Bin') => {
     await flushRotation.current();
@@ -701,7 +800,7 @@ export default function App() {
   /** Moves every rejected image to the Recycle Bin, with one Undo for all of them. */
   const deleteRejects = async (list: string[]) => {
     await flushRotation.current();
-    const gone: Array<[string, Rating]> = [];
+    const gone: Array<[string, Promise<Rating>]> = [];
     for (const p of list) {
       try { await api.deleteToTrash(p); gone.push([p, dropRating(p)]); } catch (e) {
         if (e === 'no-bin') { say('This drive has no Recycle Bin, so the rejected images are still there.', 'danger'); break; }
@@ -720,50 +819,53 @@ export default function App() {
       for (const [p, before] of gone) { try { await restore(p, before); } catch { /* already restored */ } }
       changes.current++;
       refreshList();
-      api.ratings(folder).then((r) => { if (openedFolder.current === folder) setRatings(r); }, () => {});
+      readMarks();
     });
   };
 
   /* ---------- picks, rejects, stars ---------- */
   const rate = (change: Partial<Rating>, advance = false) => {
     if (!current) return;
-    const key = current.name.toLowerCase();
+    const { path: p, name } = current, key = name.toLowerCase();
     const r = { ...ratingOf(current), ...change } as Rating;
-    setRatings((rs) => {
-      const n = { ...rs };
-      if (!r.flag && !r.stars) delete n[key]; else n[key] = r;
-      return n;
-    });
-    api.setRating(current.path, r).catch((e) => say(errText(e), 'danger'));
-    const stays = matches(filter, r);
-    if (!stays || (advance && prefs.advanceOnFlag && !slideshow && !compare)) {
-      const next = files[index + 1] ?? (stays ? undefined : files[index - 1]);
-      if (next) guard(() => moveTo(next.path));
+    const mark = () => {
+      setRatings((rs) => {
+        const n = { ...rs };
+        if (!r.flag && !r.stars) delete n[key]; else n[key] = r;
+        return n;
+      });
+      changeMarks(() => api.changeRating(p, change)).then((now) => marksKnown(p, now), (e) => say(errText(e), 'danger'));
+    };
+    if (!matches(filter, r)) {
+      // It leaves the list with this, so unsaved edits are asked about first.
+      const next = files[index + 1] ?? files[index - 1];
+      guard(() => { mark(); if (next) moveTo(next.path); });
+      return;
     }
+    mark();
+    const next = files[index + 1];
+    if (next && advance && prefs.advanceOnFlag && !slideshow && !compare) guard(() => moveTo(next.path));
   };
   /** Where Pick or Reject moves an image: the chosen folder, or "Picks" / "Rejects" next to the image. */
   const flagFolder = (f: Entry, flag: 1 | 2) => (flag === 1 ? prefs.pickFolder : prefs.rejectFolder) || dirName(f.path) + '\\' + (flag === 1 ? 'Picks' : 'Rejects');
   /** Pick or Reject that moves the image into a folder, keeping its rating there. Undo moves it back. */
   const flagAndMove = async (f: Entry, flag: 1 | 2) => {
     await flushRotation.current();
-    const before = ratingOf(f);
     const dest = flagFolder(f, flag);
     try {
       const to = await api.moveToFolder(f.path, dest);
       if (to === f.path) { rate({ flag }, true); return; }
-      const after = { ...before, flag };
-      await api.setRating(to, after).catch(() => {});
-      if (before.flag || before.stars) api.setRating(f.path, NO_RATING).catch(() => {});
+      const saved = changeMarks(() => api.moveRating(f.path, to, flag));
       setRatings((rs) => { const n = { ...rs }; delete n[f.name.toLowerCase()]; return n; });
       removeFromList(f.path);
       say(`${flag === 1 ? 'Picked' : 'Rejected'}, moved to ${baseName(dest)}`, 'neutral', flag === 1 ? 'pick' : 'reject', async () => {
         try {
           const back = await api.moveToFolder(to, dirName(f.path));
-          await api.setRating(to, NO_RATING).catch(() => {});
-          if (before.flag || before.stars) await api.setRating(back, before).catch(() => {});
+          await saved.then((before) => changeMarks(() => api.moveRating(to, back, before.flag))).catch((e) => say(errText(e), 'danger'));
           guardRef.current(() => openPath(back));
         } catch (e) { say(errText(e), 'danger'); }
       });
+      saved.catch((e) => say(errText(e), 'danger'));
     } catch (e) { say(errText(e), 'danger'); }
   };
   const toggleFlag = (flag: 1 | 2) => {
@@ -882,7 +984,7 @@ export default function App() {
     if (dirty || cropMode) { setSlideshow((s) => s && { paused: true }); return; }
     moveTo(files[(index + d + n) % n].path);
   };
-  const slideHeld = !slideshow || slideshow.paused || !!dialog || !!menu;
+  const slideHeld = !slideshow || slideshow.paused || !!dialog || tellDamaged || !!menu;
   useEffect(() => {
     if (slideHeld || files.length < 2) return;
     const t = window.setInterval(() => slideStep.current(1), prefs.slideshowSeconds * 1000);
@@ -986,6 +1088,8 @@ export default function App() {
     let used = true;
     if (dialog) {
       if (k === 'Escape') setDialog(null); else used = false;
+    } else if (tellDamaged) {
+      if (k === 'Escape') { damaged.forEach((d) => damagedLater.current.add(damagedKey(d))); setDamaged([]); } else used = false;
     } else if (menu) {
       if (k === 'Escape') setMenu(null); else used = false;
     } else if (cropMode && (k === 'Enter' || k === 'Escape')) {
@@ -1058,14 +1162,13 @@ export default function App() {
   }, []);
 
   // Closing the window with unsaved edits asks first.
-  const dirtyRef = useRef(false);
-  dirtyRef.current = dirty;
   useEffect(() => {
     const w = getCurrentWindow();
     const un = w.onCloseRequested(async (e) => {
-      if (!dirtyRef.current && !rotateTimer.current && !writes.current.running) return;
+      if (!dirtyRef.current && !rotateTimer.current && !writes.current.running && !marksQueue.current.waiting) return;
       e.preventDefault();
       await flushRotation.current();
+      if (!(await marksSavedRef.current('Close Gazou once more to leave all the same.'))) return;
       if (!dirtyRef.current) { w.destroy(); return; }
       setDialog({ kind: 'unsaved', name: baseName(path), then: () => { dirtyRef.current = false; w.destroy(); } });
     });
@@ -1278,6 +1381,8 @@ export default function App() {
       {menu && <div className="app-menu" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
         <ContextMenu items={menu.items} onDone={() => setMenu(null)} />
       </div>}
+      {tellDamaged && <DamagedDialog files={damaged} onRead={toldDamaged} onError={(e) => say(errText(e), 'danger')} />}
+
       {dialog?.kind === 'unsaved' && (
         <Dialog title={`Save changes to ${dialog.name}?`} onCancel={() => setDialog(null)} actions={<>
           <Button variant="ghost" onClick={() => setDialog(null)}>Cancel</Button>
@@ -1309,7 +1414,7 @@ export default function App() {
           defaultDir={isPasted(current.path) && paths.pictures ? paths.pictures : dirName(current.path)}
           prefs={prefs} onPrefs={setPrefs} onExport={exportCopy} onClose={() => setDialog(null)} />
       )}
-      {dialog?.kind === 'updates' && <UpdatesDialog onClose={() => setDialog(null)} beforeInstall={(then) => guard(() => { flushRotation.current().then(then); })} />}
+      {dialog?.kind === 'updates' && <UpdatesDialog onClose={() => setDialog(null)} beforeInstall={(then) => guard(() => { flushRotation.current().then(() => marksSaved("So Gazou wasn't updated. Try it again in a moment.")).then((ok) => { if (ok) then(); else setDialog((d) => (d?.kind === 'updates' ? null : d)); }); })} />}
       {dialog?.kind === 'settings' && (
         <SettingsDialog onClose={() => setDialog(null)} theme={theme} onTheme={setTheme} film={film} onFilm={setFilm}
           prefs={prefs} onPrefs={setPrefs} onCheckUpdates={() => setDialog({ kind: 'updates' })} onProblems={() => setDialog({ kind: 'problems' })} />

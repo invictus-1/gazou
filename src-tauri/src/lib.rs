@@ -1261,7 +1261,6 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(folderhost::Mapped::default())
-        .manage(ratings::Ratings::default())
         // The webview can read every local drive (folderhost.rs), so it may only ever show Gazou.
         .plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("navigation-guard").on_navigation(|_, url| folderhost::allowed_navigation(url)).build())
         .setup(|app| {
@@ -1334,7 +1333,9 @@ pub fn run() {
             paste_clipboard,
             app_paths,
             ratings::ratings,
-            ratings::set_rating,
+            ratings::change_rating,
+            ratings::take_rating,
+            ratings::move_rating,
             dragout::drag_out,
             trouble::problem_log,
             trouble::clear_problems,

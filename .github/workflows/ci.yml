@@ -62,3 +62,6 @@ jobs:
         env:
           GAZOU_E2E_CLIPBOARD: "1"
         run: node tests/e2e/run.mjs src-tauri/target/debug/gazou.exe
+
+      - name: Picks and stars with two windows
+        run: node tests/e2e/marks.mjs src-tauri/target/debug/gazou.exe

@@ -151,6 +151,9 @@ h1 { margin: 0 0 8px; font-size: 26px; line-height: 1.2; font-weight: 600; lette
 .check input:checked + .box { background: var(--accent); border-color: var(--accent); }
 .check input:checked + .box svg { stroke-dashoffset: 0; }
 .check:active .box { transform: scale(.85); }
+.check-long { width: auto; max-width: 400px; align-items: flex-start; }
+.check-long .box { flex: none; }
+.check-long small { display: block; margin-top: 3px; font-size: 12px; color: var(--ink-muted); }
 .check input:focus-visible + .box { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 .where { display: flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-muted);
