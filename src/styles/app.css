@@ -11,6 +11,17 @@ body { user-select: none; -webkit-user-select: none; cursor: default; }
 .app-topbar { position: absolute; top: var(--space-4); left: 0; right: 0; display: flex; justify-content: center; pointer-events: none; z-index: 3;
   transition: opacity 120ms ease-out, transform 120ms ease-out; }
 .app-topbar > * { pointer-events: auto; max-width: calc(100% - 32px); }
+.app-topbar { container-type: inline-size; }
+@container (max-width: 800px) {
+  .app-topbar > .gz-toolbar { height: auto; min-height: var(--size-toolbar); flex-wrap: wrap; justify-content: center; padding-block: 5px; }
+  .app-topbar .gz-filetitle { max-width: 160px; }
+  .app-topbar .gz-counter { white-space: nowrap; }
+}
+/* With a side panel open there may be less room than the zoom control needs. */
+@container (max-width: 455px) {
+  .app-topbar > .gz-toolbar { flex-wrap: nowrap; justify-content: start; overflow-x: auto; scrollbar-width: thin; }
+  .app-topbar .gz-toolbar > * { flex-shrink: 0; }
+}
 .app-hidden { opacity: 0; transform: translateY(-8px); pointer-events: none !important; }
 .app-hidden * { pointer-events: none !important; }
 .app-slideshow { position: absolute; bottom: var(--space-4); left: 50%; transform: translateX(-50%); display: inline-flex; gap: var(--space-2); align-items: center;
