@@ -19,7 +19,7 @@ body { user-select: none; -webkit-user-select: none; cursor: default; }
 }
 /* With a side panel open there may be less room than the zoom control needs. */
 @container (max-width: 455px) {
-  .app-topbar > .gz-toolbar { flex-wrap: nowrap; justify-content: start; overflow-x: auto; scrollbar-width: thin; }
+  .app-topbar > .gz-toolbar { flex-wrap: nowrap; justify-content: start; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
   .app-topbar .gz-toolbar > * { flex-shrink: 0; }
 }
 .app-hidden { opacity: 0; transform: translateY(-8px); pointer-events: none !important; }

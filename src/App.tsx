@@ -1195,7 +1195,8 @@ export default function App() {
   const setAdj = (key: keyof Adjust) => (v: number) => applyEdit((e) => ({ ...e, adj: { ...e.adj, [key]: v } }), 'adj-' + key);
 
   const toolbar = current && (
-    <div className={'app-topbar' + (chromeHidden ? ' app-hidden' : '')}>
+    // When the bar scrolls sideways (a narrow window with a side panel), a tool reached with Tab is shown whole.
+    <div className={'app-topbar' + (chromeHidden ? ' app-hidden' : '')} onFocus={(e) => e.target.scrollIntoView({ block: 'nearest', inline: 'nearest' })}>
       <Toolbar>
         <FileTitle name={current.name} index={index + 1} total={files.length} />
         {culling && filter !== 'all' && <span className="app-filter-chip" title="Only some images are shown">{FILTERS.find(([f]) => f === filter)![1]}</span>}
