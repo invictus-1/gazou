@@ -25,7 +25,7 @@ import {
   SegmentedControl, Slider, Toast, Toolbar, ToolbarDivider, ZoomControl,
 } from './ui';
 
-type ToastState = { id: number; text: string; tone: 'success' | 'neutral' | 'danger'; icon?: Parameters<typeof Icon>[0]['name']; undo?: () => void; action?: { label: string; run: () => void }; ms?: number };
+type ToastState = { id: number; text: string; tone: 'success' | 'neutral' | 'danger'; icon?: Parameters<typeof Icon>[0]['name']; undo?: () => void; action?: { label: string; run: () => void }; ms?: number; rescue?: boolean };
 type DialogState =
   | { kind: 'unsaved'; path: string; then: () => void }
   | { kind: 'delete'; path: string; noBin?: boolean }
@@ -734,7 +734,7 @@ export default function App() {
   /** A picture vanished while it was being edited: offer to save the edited picture as a copy. The offer
    * (and the picture in memory) lasts a minute, or until another message takes its place. */
   const offerCopy = (gone: string, el: HTMLImageElement, e: Edits, why = '') => setToast({
-    id: Date.now(), tone: 'danger', ms: 60_000,
+    id: Date.now(), tone: 'danger', ms: 60_000, rescue: true,
     text: why || `${baseName(gone)} isn't in this folder any more. Your changes to it aren't saved.`,
     action: { label: 'Save a copy', run: () => { void saveCopy(gone, el, e); } },
   });
@@ -935,7 +935,12 @@ export default function App() {
   };
   // The last image matching the filter was unmarked: show everything again.
   useEffect(() => {
-    if (filter !== 'all' && allFiles.length && !files.length) { setFilter('all'); say('Nothing left to show with that filter, so all images are shown.', 'neutral', 'info'); }
+    if (filter !== 'all' && allFiles.length && !files.length) {
+      setFilter('all');
+      // An offer to save a vanished picture's edits stays: it says this too.
+      setToast((t) => t?.rescue ? { ...t, text: `${t.text} All images are shown again.` }
+        : { id: Date.now(), text: 'Nothing left to show with that filter, so all images are shown.', tone: 'neutral', icon: 'info' });
+    }
   }, [filter, allFiles.length, files.length, say]);
 
   /* ---------- compare ---------- */
