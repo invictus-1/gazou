@@ -103,8 +103,8 @@ export default function App() {
   if (found >= 0) lastIndex.current = found;
   const current: Entry | undefined = index >= 0 ? files[index] : undefined;
   useEffect(() => {
-    if (found >= 0 || !current) return;
-    // Edits belong to the image they were made on, never to its neighbour.
+    if (found >= 0) return;
+    // Edits belong to the image they were made on, never to its neighbour. Also when it was the last one in the list.
     if (curPath && editingRef.current) {
       // The decoded picture and the edits stay in memory for a while, so they can still be saved elsewhere.
       const o = original.current, kept = savedEdits();
@@ -112,7 +112,7 @@ export default function App() {
       if (o && o.el.complete && o.el.naturalWidth) offerCopy(curPath, o.el, kept);
       else say(`${baseName(curPath)} isn't in this folder any more, so your unsaved changes to it are gone too.`, 'danger');
     }
-    setCurPath(current.path);
+    if (current) setCurPath(current.path);
   }, [found, current?.path]); // eslint-disable-line react-hooks/exhaustive-deps
   const curKey = current ? `${current.path}|${current.modified}` : '';
   const filesRef = useRef(allFiles);
