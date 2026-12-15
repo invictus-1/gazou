@@ -129,6 +129,41 @@ fn download_dir() -> PathBuf {
     std::env::temp_dir().join("gazou-update")
 }
 
+// Hold the download folder and its child still while creating or launching an update.
+// A junction in either position is never a download folder.
+fn hold(path: &std::path::Path, directory: bool) -> std::io::Result<fs::File> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    let mut options = fs::File::options();
+    options.custom_flags(0x00200000 | 0x02000000); // OPEN_REPARSE_POINT | BACKUP_SEMANTICS
+    if directory { options.access_mode(0).share_mode(3); } else { options.read(true).share_mode(1); }
+    let file = options.open(path)?;
+    let meta = file.metadata()?;
+    if meta.file_attributes() & 0x400 != 0 || meta.is_dir() != directory {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    Ok(file)
+}
+
+fn is_download(path: &std::path::Path, root: &std::path::Path) -> bool {
+    let Some(dir) = path.parent() else { return false };
+    dir.parent() == Some(root)
+        && dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+            n.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) && is_newer_setup(n)
+        })
+}
+
+#[test]
+fn launch_only_from_a_private_download() {
+    let root = PathBuf::from("Demo");
+    let name = "Gazou-Setup-999.0.0.exe";
+    assert!(is_download(&root.join("123").join(name), &root));
+    for dir in ["", "other", "123/../123", "123/sub"] {
+        assert!(!is_download(&root.join(dir).join(name), &root));
+    }
+    assert!(!is_download(&root.join("123/other.exe"), &root));
+}
+
 #[tauri::command]
 pub async fn check_update() -> Result<UpdateInfo, String> {
     tauri::async_runtime::spawn_blocking(check).await.map_err(|e| e.to_string())?
@@ -246,11 +281,16 @@ fn download(app: &AppHandle, url: &str, name: &str) -> Result<String, String> {
         return Err(noted(Problem::Refused, "That download isn't from Gazou's GitHub releases."));
     }
     let safe: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c)).collect();
-    if !safe.to_ascii_lowercase().ends_with(".exe") {
+    if safe != name || !is_newer_setup(&safe) {
         return Err(noted(Problem::Refused, "The update isn't a Windows installer."));
     }
-    let dir = download_dir();
-    fs::create_dir_all(&dir).map_err(not_saved)?;
+    let root = download_dir();
+    fs::create_dir_all(&root).map_err(not_saved)?;
+    let _root = hold(&root, true).map_err(not_saved)?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let dir = root.join(stamp.to_string());
+    fs::create_dir(&dir).map_err(not_saved)?;
+    let _dir = hold(&dir, true).map_err(not_saved)?;
     let path = dir.join(&safe);
     let part = dir.join(format!("{safe}.part"));
 
@@ -260,7 +300,7 @@ fn download(app: &AppHandle, url: &str, name: &str) -> Result<String, String> {
     })?;
     let total: u64 = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
     let mut reader = resp.into_reader();
-    let mut file = fs::File::create(&part).map_err(not_saved)?;
+    let mut file = fs::File::create_new(&part).map_err(not_saved)?;
     let mut buf = vec![0u8; 64 * 1024];
     let mut done = 0u64;
     let mut last = Instant::now();
@@ -307,9 +347,8 @@ fn download(app: &AppHandle, url: &str, name: &str) -> Result<String, String> {
         let _ = fs::remove_file(&part);
         return Err(noted(Problem::Refused, &e));
     }
-    let _ = fs::remove_file(&path);
     fs::rename(&part, &path).map_err(not_saved)?;
-    fs::write(sig_path(&path), &sig).map_err(not_saved)?;
+    fs::File::create_new(sig_path(&path)).and_then(|mut f| f.write_all(sig.as_bytes())).map_err(not_saved)?;
     Ok(path.display().to_string())
 }
 
@@ -323,15 +362,21 @@ fn sig_path(exe: &std::path::Path) -> PathBuf {
 #[tauri::command]
 pub fn install_update(app: AppHandle, path: String) -> Result<(), String> {
     let p = PathBuf::from(&path);
-    if p.parent() != Some(download_dir().as_path()) || !p.is_file() {
+    let root = download_dir();
+    if !is_download(&p, &root) {
         return Err(noted(Problem::Disk, "The update file is missing. Download it again."));
     }
     // Checked again just before it runs, in case the file changed since the download.
-    let sig = fs::read_to_string(sig_path(&p)).map_err(|_| noted(Problem::Disk, "The update file is missing. Download it again."))?;
-    let setup = fs::read(&p).map_err(|e| {
-        note(Problem::Disk, &e);
-        e.to_string()
-    })?;
+    let _root = hold(&root, true).map_err(not_saved)?;
+    let _dir = hold(p.parent().unwrap(), true).map_err(not_saved)?;
+    let exe = hold(&p, false).map_err(not_saved)?;
+    let mut sig = String::new();
+    hold(&sig_path(&p), false).and_then(|f| f.take(8192).read_to_string(&mut sig)).map_err(not_saved)?;
+    let mut setup = Vec::new();
+    (&exe).take(MAX_SETUP + 1).read_to_end(&mut setup).map_err(not_saved)?;
+    if setup.len() as u64 > MAX_SETUP {
+        return Err(noted(Problem::Refused, "This update is too large."));
+    }
     verify_setup(&setup, &sig).map_err(|e| noted(Problem::Refused, &e))?;
     crate::trouble::quietly(|| Command::new(&p).arg("--update").creation_flags(DETACHED_PROCESS).spawn()).map_err(|e| {
         note(Problem::SetupStart, &e);
