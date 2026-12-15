@@ -27,7 +27,7 @@ import {
 
 type ToastState = { id: number; text: string; tone: 'success' | 'neutral' | 'danger'; icon?: Parameters<typeof Icon>[0]['name']; undo?: () => void; action?: { label: string; run: () => void } };
 type DialogState =
-  | { kind: 'unsaved'; name: string; then: () => void }
+  | { kind: 'unsaved'; path: string; then: () => void }
   | { kind: 'delete'; path: string; noBin?: boolean }
   | { kind: 'shortcuts' }
   | { kind: 'updates' }
@@ -160,6 +160,10 @@ export default function App() {
   const [toast, setToast] = useState<ToastState | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
+  // A folder refresh can move to a neighbour while the question is open.
+  useEffect(() => {
+    if (dialog?.kind === 'unsaved' && dialog.path !== current?.path) setDialog(null);
+  }, [dialog, current?.path]);
   // Damaged files with picks and stars, until someone has closed the dialog that says so.
   const [damaged, setDamaged] = useState<Damaged[]>([]);
   const tellDamaged = !dialog && damaged.length > 0;
@@ -523,7 +527,7 @@ export default function App() {
 
   /* ---------- navigation (asks first when there are unsaved edits) ---------- */
   const guard = useCallback((then: () => void) => {
-    if (dirty && current) setDialog({ kind: 'unsaved', name: current.name, then });
+    if (dirty && current) setDialog({ kind: 'unsaved', path: current.path, then });
     else then();
   }, [dirty, current]);
   guardRef.current = guard;
@@ -1170,7 +1174,7 @@ export default function App() {
       await flushRotation.current();
       if (!(await marksSavedRef.current('Close Gazou once more to leave all the same.'))) return;
       if (!dirtyRef.current) { w.destroy(); return; }
-      setDialog({ kind: 'unsaved', name: baseName(path), then: () => { dirtyRef.current = false; w.destroy(); } });
+      setDialog({ kind: 'unsaved', path, then: () => { dirtyRef.current = false; w.destroy(); } });
     });
     return () => { un.then((f) => f()); };
   }, [path]);
@@ -1383,8 +1387,8 @@ export default function App() {
       </div>}
       {tellDamaged && <DamagedDialog files={damaged} onRead={toldDamaged} onError={(e) => say(errText(e), 'danger')} />}
 
-      {dialog?.kind === 'unsaved' && (
-        <Dialog title={`Save changes to ${dialog.name}?`} onCancel={() => setDialog(null)} actions={<>
+      {dialog?.kind === 'unsaved' && dialog.path === current?.path && (
+        <Dialog title={`Save changes to ${baseName(dialog.path)}?`} onCancel={() => setDialog(null)} actions={<>
           <Button variant="ghost" onClick={() => setDialog(null)}>Cancel</Button>
           <span className="gz-spacer" />
           <Button onClick={() => { const t = dialog.then; setDialog(null); resetEdits(); t(); }}>Discard</Button>

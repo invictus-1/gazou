@@ -174,8 +174,11 @@ try {
   await a.key('p', 'KeyP', 80); await wait(400);
   check('missing for a moment: the edits are still there', /Save changes to 02-photo.jpg/.test(await a.dialog()), `${await a.title()} ${await a.toast()}`);
   await a.press('Cancel'); await wait(300);
-  // It goes away for good.
+  // It goes away for good with a save question still on screen.
+  await a.key('p', 'KeyP', 80); await wait(400);
+  check('the question belongs to the second picture', /Save changes to 02-photo.jpg/.test(await a.dialog()), await a.dialog());
   fs.renameSync(path.join(photos, '02-photo.jpg'), path.join(tmp, '02-photo.jpg')); await a.focus(); await wait(1200);
+  check('Save for a missing picture cannot target the next pick', !/Save changes to/.test(await a.dialog()), await a.dialog());
   check('edits of a picture that is gone are not left on its neighbour', /isn't in this folder any more/.test(await a.toast()), await a.toast());
   await a.key('s', 'KeyS', 83, true); await wait(800);
   check('so nothing else is overwritten', bytes('03-photo.jpg') === was[3] && !fs.existsSync(path.join(photos, '02-photo.jpg')));
