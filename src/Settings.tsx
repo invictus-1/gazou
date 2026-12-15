@@ -179,7 +179,7 @@ export function SettingsDialog(p: {
           </div>
           {winMode && (
             <Row label="Open Gazou" desc={winMode === 'last'
-              ? 'The way you left it: same size and place, maximized or fullscreen. The first time, maximized.'
+              ? 'Same size and place, minimized, maximized or fullscreen. The first time, maximized.'
               : winMode === 'maximized' ? 'Always maximized, whatever you did last time.' : 'Always fullscreen. Esc leaves it.'}>
               <SegmentedControl<WindowMode> label="Open Gazou" value={winMode} onChange={changeWinMode}
                 options={[{ value: 'last', label: 'As I left it' }, { value: 'maximized', label: 'Maximized' }, { value: 'fullscreen', label: 'Fullscreen' }]} />
