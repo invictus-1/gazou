@@ -1,10 +1,10 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 
-export type Entry = { path: string; name: string; size: number; modified: number };
+export type Entry = { path: string; name: string; size: number; modified: number; stamp: string };
 /** `base`: where the webview can load this folder's files fastest (WebView2 folder mapping), if available. */
 export type Folder = { folder: string; files: Entry[]; index: number; base?: string | null };
 export type Info = { size: number; modified: number; created: number; exif: Array<[string, string]> };
-export type Saved = { size: number; modified: number; lossless: boolean };
+export type Saved = { size: number; modified: number; lossless: boolean; stamp: string };
 
 export const ext = (p: string) => (p.match(/\.([^.\\/]+)$/)?.[1] ?? '').toLowerCase();
 export const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
@@ -54,8 +54,8 @@ export const api = {
   viewable: (path: string) => invoke<string>('viewable', { path }),
   rotateFile: (path: string, turns: number) => invoke<Saved>('rotate_file', { path, turns }),
   /** `source`: the file the edit started from, whose photo information a saved JPEG keeps (`keep`). */
-  saveImage: (path: string, bytes: Uint8Array, source?: string, keep: Keep = 'all') => invoke<Saved>('save_image', bytes, {
-    headers: { path: encodeURIComponent(path), ...(source ? { source: encodeURIComponent(source) } : {}), meta: keep },
+  saveImage: (path: string, bytes: Uint8Array, source?: Entry, keep: Keep = 'all') => invoke<Saved>('save_image', bytes, {
+    headers: { path: encodeURIComponent(path), ...(source ? { source: encodeURIComponent(source.path), stamp: source.stamp } : {}), meta: keep },
   }),
   copyPng: (bytes: Uint8Array) => invoke<void>('copy_png', bytes),
   pasteClipboard: () => invoke<string | null>('paste_clipboard'),

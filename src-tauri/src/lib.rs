@@ -131,9 +131,32 @@ fn mtime_ms(meta: &fs::Metadata) -> u64 {
     meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
+// Keep the file system's precision. The display time in milliseconds can be rounded
+// or advanced by the viewer to refresh a cached image.
+fn stamp(meta: &fs::Metadata) -> String {
+    let ticks = |t: std::io::Result<SystemTime>| t.ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_nanos());
+    format!("{}-{}-{}", meta.len(), ticks(meta.created()).unwrap_or_default(), ticks(meta.modified()).unwrap_or_default())
+}
+
+fn still_original(path: &Path, expected: &str) -> bool {
+    !expected.is_empty() && fs::metadata(path).is_ok_and(|m| m.is_file() && stamp(&m) == expected)
+}
+
+#[test]
+fn a_replacement_is_not_the_original_photo() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures");
+    let one = here.join("01-photo.jpg");
+    let token = stamp(&fs::metadata(&one).unwrap());
+    assert!(still_original(&one, &token));
+    assert!(!still_original(&here.join("02-photo.jpg"), &token));
+    assert!(!still_original(&here.join("missing.jpg"), &token));
+    assert!(!still_original(&one, ""));
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct Entry {
+    stamp: String,
     path: String,
     name: String,
     size: u64,
@@ -210,6 +233,7 @@ fn launch_entry(app: AppHandle) -> Option<Folder> {
     let folder = p.parent()?.to_string_lossy().into_owned();
     let base = folderhost::base_for(&app, &folder);
     let entry = Entry {
+        stamp: stamp(&meta),
         name: p.file_name()?.to_string_lossy().into_owned(),
         path: p.to_string_lossy().into_owned(),
         size: meta.len(),
@@ -261,6 +285,7 @@ fn read_folder(path: &str, sort: &Sort) -> Result<Folder, String> {
                 return None;
             }
             Some(Entry {
+                stamp: stamp(&meta),
                 name: e.file_name().to_string_lossy().into_owned(),
                 path: path.to_string_lossy().into_owned(),
                 size: meta.len(),
@@ -689,6 +714,10 @@ fn write_cache(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// file. The file's created date, permissions and "from the internet" mark stay. With `replace`,
 /// a file that has gone meanwhile (moved or deleted) isn't made again.
 fn write_atomic(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
+    write_checked(path, bytes, replace, None)
+}
+
+fn write_checked(path: &Path, bytes: &[u8], replace: bool, expected: Option<&str>) -> Result<(), String> {
     use std::io::Write;
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     // Through a link, the real file is changed and the link stays.
@@ -696,13 +725,18 @@ fn write_atomic(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> 
     let real = if linked { fs::canonicalize(path).map_err(|e| cant("save", e, path))? } else { path.to_path_buf() };
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = real.with_file_name(format!("~{}-{n}.gazou-tmp", std::process::id()));
+    // Don't clean up someone else's file on a name collision.
+    let mut f = fs::File::create_new(&tmp).map_err(|e| cant("save", e, path))?;
     let write = || {
-        let mut f = fs::File::create_new(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
-        match real.exists() {
+        if expected.is_some_and(|s| !still_original(&real, s)) {
+            return Err(std::io::Error::other("The picture changed or moved. Use Save as to keep your edits."));
+        }
+        match real.try_exists()? {
             true if swap(&real, &tmp) => Ok(()),
+            true if expected.is_some_and(|s| !still_original(&real, s)) => Err(std::io::Error::other("The picture changed. Use Save as.")),
             false if replace => Err(std::io::ErrorKind::NotFound.into()),
             _ => fs::rename(&tmp, &real),
         }
@@ -757,6 +791,7 @@ fn format_for(ext: &str) -> Option<ImageFormat> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Saved {
+    stamp: String,
     size: u64,
     modified: u64,
     lossless: bool,
@@ -764,7 +799,7 @@ struct Saved {
 
 fn saved(path: &Path, lossless: bool) -> Result<Saved, String> {
     let meta = fs::metadata(path).map_err(|e| e.to_string())?;
-    Ok(Saved { size: meta.len(), modified: mtime_ms(&meta), lossless })
+    Ok(Saved { stamp: stamp(&meta), size: meta.len(), modified: mtime_ms(&meta), lossless })
 }
 
 /// Rotates the file on disk by quarter turns (positive = clockwise).
@@ -861,6 +896,7 @@ async fn save_image(request: Request<'_>) -> Result<Saved, String> {
     let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(percent_decode);
     // The file the edit started from, whose photo information (EXIF) the saved JPEG keeps.
     let source = header("source").map(PathBuf::from);
+    let expected = header("stamp").unwrap_or_default();
     let keep = metadata::Keep::parse(&header("meta").unwrap_or_default());
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("Expected image bytes".into()) };
     let data = data.clone();
@@ -868,6 +904,11 @@ async fn save_image(request: Request<'_>) -> Result<Saved, String> {
         let ext = ext_of(&path);
         if !SAVEABLE.contains(&ext.as_str()) {
             return Err("Gazou can't save that file type.".into());
+        }
+        let replacing = source.as_deref().is_some_and(|s| same_place(s, &path));
+        let source = source.filter(|s| still_original(s, &expected));
+        if replacing && source.is_none() {
+            return Err("The picture changed or moved. Use Save as to keep your edits.".into());
         }
         // Saving over an animation or a TIFF with pages would keep only the one picture.
         if source.as_deref().is_some_and(|s| same_place(s, &path)) && matches!(ext.as_str(), "png" | "webp" | "tif" | "tiff") {
@@ -892,7 +933,7 @@ async fn save_image(request: Request<'_>) -> Result<Saved, String> {
             },
             _ => data,
         };
-        write_atomic(&path, &bytes, false)?;
+        write_checked(&path, &bytes, replacing, replacing.then_some(expected.as_str()))?;
         saved(&path, false)
     })
     .await

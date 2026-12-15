@@ -342,7 +342,9 @@ export default function App() {
         // Unchanged files keep their entry. (So does one whose version newVersion had to nudge on.)
         const next = f.files.map((x) => {
           const o = had.get(x.path);
-          return o && o.size === x.size && o.modified >= x.modified && o.modified - x.modified < 10 ? o : x;
+          // Keep the decoded original while editing. Save checks its stamp again on disk.
+          if (o && editingRef.current && o.path === shownRef.current.curPath) return o;
+          return o && o.stamp === x.stamp && o.size === x.size && o.modified >= x.modified && o.modified - x.modified < 10 ? o : x;
         });
         return next.length === old.length && next.every((x, i) => x === old[i]) ? old : next;
       });
@@ -377,7 +379,10 @@ export default function App() {
         // Still on the launch folder (nothing else opened meanwhile): fill it in, staying on the image.
         if (!all || all === one || !all.files.length || dirKey(all.folder) !== dirKey(one.folder) || dirKey(openedFolder.current) !== dirKey(all.folder)) return;
         serveFolder(all);
-        setAllFiles(all.files);
+        setAllFiles((old) => {
+          const held = editingRef.current && old.find((e) => e.path === shownRef.current.curPath);
+          return held ? all.files.map((e) => e.path === held.path ? held : e) : all.files;
+        });
         setCurPath((p) => {
           const name = baseName(p).toLowerCase();
           return all.files.find((x) => x.name.toLowerCase() === name)?.path ?? p;
@@ -568,7 +573,7 @@ export default function App() {
     const done = w.last.then(async () => {
       const saved = newVersion(p, await api.rotateFile(p, turns));
       changes.current++;
-      setAllFiles((fs) => fs.map((f) => (f.path === p ? { ...f, modified: saved.modified, size: saved.size } : f)));
+      setAllFiles((fs) => fs.map((f) => (f.path === p ? { ...f, modified: saved.modified, size: saved.size, stamp: saved.stamp } : f)));
       return saved;
     }).finally(() => { w.running--; });
     w.last = done.then(() => {}, () => {});
@@ -699,9 +704,10 @@ export default function App() {
     setSaving(true);
     try {
       const bytes = await encode(o.el, savedEdits(), toExt);
-      const saved = newVersion(to, await api.saveImage(to, bytes, current.path));
+      const saved = newVersion(to, await api.saveImage(to, bytes, current));
+      changes.current++;
       if (!target || to.toLowerCase() === current.path.toLowerCase()) {
-        setAllFiles((fs) => fs.map((f) => (f.path === current.path ? { ...f, modified: saved.modified, size: saved.size } : f)));
+        setAllFiles((fs) => fs.map((f) => (f.path === current.path ? { ...f, modified: saved.modified, size: saved.size, stamp: saved.stamp } : f)));
         resetEdits();
         say(`Saved ${current.name}`, 'success', 'check');
       } else {
@@ -764,7 +770,7 @@ export default function App() {
   const exportCopy = async (to: string, bytes: Uint8Array, keep: Keep) => {
     if (!current) return false;
     try {
-      await api.saveImage(to, bytes, current.path, keep);
+      await api.saveImage(to, bytes, current, keep);
       setToast({ id: Date.now(), text: `Exported ${baseName(to)} (${formatBytes(bytes.length)})`, tone: 'success', icon: 'check',
         action: { label: 'Show', run: () => api.showInFolder(to) } });
       if (dirKey(dirName(to)) === dirKey(folder)) refreshList();
