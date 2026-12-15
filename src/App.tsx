@@ -25,7 +25,7 @@ import {
   SegmentedControl, Slider, Toast, Toolbar, ToolbarDivider, ZoomControl,
 } from './ui';
 
-type ToastState = { id: number; text: string; tone: 'success' | 'neutral' | 'danger'; icon?: Parameters<typeof Icon>[0]['name']; undo?: () => void; action?: { label: string; run: () => void } };
+type ToastState = { id: number; text: string; tone: 'success' | 'neutral' | 'danger'; icon?: Parameters<typeof Icon>[0]['name']; undo?: () => void; action?: { label: string; run: () => void }; ms?: number };
 type DialogState =
   | { kind: 'unsaved'; path: string; then: () => void }
   | { kind: 'delete'; path: string; noBin?: boolean }
@@ -105,7 +105,13 @@ export default function App() {
   useEffect(() => {
     if (found >= 0 || !current) return;
     // Edits belong to the image they were made on, never to its neighbour.
-    if (curPath && editingRef.current) { resetEdits(); say(`${baseName(curPath)} isn't in this folder any more, so your unsaved changes to it are gone too.`, 'danger'); }
+    if (curPath && editingRef.current) {
+      // The decoded picture and the edits stay in memory for a while, so they can still be saved elsewhere.
+      const o = original.current, kept = savedEdits();
+      resetEdits();
+      if (o && o.el.complete && o.el.naturalWidth) offerCopy(curPath, o.el, kept);
+      else say(`${baseName(curPath)} isn't in this folder any more, so your unsaved changes to it are gone too.`, 'danger');
+    }
     setCurPath(current.path);
   }, [found, current?.path]); // eslint-disable-line react-hooks/exhaustive-deps
   const curKey = current ? `${current.path}|${current.modified}` : '';
@@ -202,7 +208,7 @@ export default function App() {
     setToast({ id: Date.now(), text, tone, icon, undo: wrapped });
   }, []);
   const armToast = (ms: number) => { clearTimeout(toastTimer.current); toastTimer.current = window.setTimeout(() => setToast(null), ms); };
-  useEffect(() => { if (toast) armToast(toast.action ? 9000 : toast.tone === 'danger' ? 6000 : 4000); }, [toast]);
+  useEffect(() => { if (toast) armToast(toast.ms ?? (toast.action ? 9000 : toast.tone === 'danger' ? 6000 : 4000)); }, [toast]);
 
   /* ---------- updates: a quiet daily check ---------- */
   useAutoUpdateCheck((latest) => setToast({
@@ -724,6 +730,30 @@ export default function App() {
     if (!to) return false;
     return doSave(to);
   }, [current, doSave, paths]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** A picture vanished while it was being edited: offer to save the edited picture as a copy. The offer
+   * (and the picture in memory) lasts a minute, or until another message takes its place. */
+  const offerCopy = (gone: string, el: HTMLImageElement, e: Edits, why = '') => setToast({
+    id: Date.now(), tone: 'danger', ms: 60_000,
+    text: why || `${baseName(gone)} isn't in this folder any more. Your changes to it aren't saved.`,
+    action: { label: 'Save a copy', run: () => { void saveCopy(gone, el, e); } },
+  });
+  const saveCopy = async (gone: string, el: HTMLImageElement, e: Edits) => {
+    const x = ext(gone);
+    const to = await saveDialog({ defaultPath: `${gone.replace(/\.[^.\\/]+$/, '')}-edited.${saveableExt(x) ? x : 'jpg'}`, filters: [
+      { name: 'JPEG', extensions: ['jpg', 'jpeg'] }, { name: 'PNG', extensions: ['png'] }, { name: 'WebP', extensions: ['webp'] },
+      { name: 'BMP', extensions: ['bmp'] }, { name: 'TIFF', extensions: ['tif', 'tiff'] }] }).catch(() => null);
+    if (!to) { offerCopy(gone, el, e); return; }
+    const toExt = ext(to);
+    if (!saveableExt(toExt)) { offerCopy(gone, el, e, `Can't save as .${toExt}. Choose JPEG, PNG, WebP, BMP or TIFF.`); return; }
+    try {
+      // No source: the file it came from is gone, and another one by that name may be in its place.
+      await api.saveImage(to, await encode(el, e, toExt));
+      say(`Saved ${baseName(to)}`, 'success', 'check');
+    } catch (err) {
+      offerCopy(gone, el, e, `${errText(err).replace(/\.?$/, '.')} Your changes to ${baseName(gone)} are still kept for a minute.`);
+    }
+  };
 
   const save = useCallback(() => {
     if (!current || !edited) return;

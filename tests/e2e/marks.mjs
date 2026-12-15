@@ -182,6 +182,13 @@ try {
   check('edits of a picture that is gone are not left on its neighbour', /isn't in this folder any more/.test(await a.toast()), await a.toast());
   await a.key('s', 'KeyS', 83, true); await wait(800);
   check('so nothing else is overwritten', bytes('03-photo.jpg') === was[3] && !fs.existsSync(path.join(photos, '02-photo.jpg')));
+  // The edited picture is still in memory: it can be saved as a copy (the save dialog answers by itself here).
+  check('the edited picture can still be saved as a copy', /Save a copy/.test(await a.toast()), await a.toast());
+  const copy = path.join(tmp, '02-rescued.png');
+  await a.ev(`{ const i = window.__TAURI_INTERNALS__, real = i.invoke; i.invoke = (cmd, args, o) => cmd === 'plugin:dialog|save' ? Promise.resolve(${JSON.stringify(copy)}) : real(cmd, args, o); 1 }`);
+  await a.ev("[...document.querySelectorAll('.app-toast button')].find((b) => b.textContent === 'Save a copy')?.click(); 1");
+  await until(() => fs.existsSync(copy), 8000); await wait(500);
+  check('Save a copy writes the edited picture where it was asked to', fs.existsSync(copy) && fs.readFileSync(copy).subarray(1, 4).toString() === 'PNG' && /Saved 02-rescued.png/.test(await a.toast()) && bytes('03-photo.jpg') === was[3], await a.toast());
   fs.renameSync(path.join(tmp, '02-photo.jpg'), path.join(photos, '02-photo.jpg'));
   await a.close();
   a = await start('a');
