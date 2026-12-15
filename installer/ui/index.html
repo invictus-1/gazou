@@ -33,19 +33,26 @@
               <stop offset=".5" stop-color="#fff" stop-opacity=".45" />
               <stop offset="1" stop-color="#fff" stop-opacity="0" />
             </linearGradient>
-            <clipPath id="slabClip"><rect x="208" y="200" width="608" height="440" rx="56" /></clipPath>
+            <!-- The app icon (Mountain print), drawn 14 times its 64 px size from 64,64 -->
+            <linearGradient id="lgBg" x2="0" y2="1"><stop stop-color="#30252a" /><stop offset="1" stop-color="#13131b" /></linearGradient>
+            <linearGradient id="lgFrame" x2="0" y2="1"><stop stop-color="#ffbb70" /><stop offset="1" stop-color="#ff712c" /></linearGradient>
+            <linearGradient id="lgSun" x2="0" y2="1"><stop stop-color="#fff4ab" /><stop offset="1" stop-color="#eda337" /></linearGradient>
+            <clipPath id="slabClip"><rect x="134" y="204" width="756" height="616" rx="70" /></clipPath>
           </defs>
-          <rect class="l-bg" x="64" y="64" width="896" height="896" rx="200" />
+          <rect class="l-bg" x="73" y="73" width="878" height="878" rx="189" />
           <g class="l-slab-g">
-            <rect class="l-slab" x="208" y="200" width="608" height="440" rx="56" />
+            <rect class="l-slab" x="134" y="204" width="756" height="616" rx="70" />
+            <rect class="l-print" x="204" y="274" width="616" height="476" rx="28" />
             <g clip-path="url(#slabClip)">
-              <rect class="l-sheen" x="-200" y="160" width="240" height="520" fill="url(#sheen)" />
-              <rect class="l-scan" x="208" y="200" width="608" height="18" />
+              <rect class="l-sheen" x="-200" y="170" width="240" height="680" fill="url(#sheen)" />
+              <rect class="l-scan" x="204" y="274" width="616" height="18" />
             </g>
           </g>
-          <rect class="l-tile l-t1" x="208" y="704" width="168" height="120" rx="32" />
-          <rect class="l-tile l-t2" x="428" y="704" width="168" height="120" rx="32" />
-          <rect class="l-tile l-t3" x="648" y="704" width="168" height="120" rx="32" />
+          <circle class="l-tile l-t1" cx="652" cy="414" r="84" fill="url(#lgSun)" />
+          <g class="l-tile l-t2">
+            <path d="M190 680L386 400L568 624L680 540L834 694V764H190Z" fill="url(#lgFrame)" />
+            <path d="M302 526L386 400L484 526L400 498L372 540Z" fill="#fff3d9" />
+          </g>
         </svg>
         <div class="burst" id="burst" aria-hidden="true"></div>
       </div>
