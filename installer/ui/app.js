@@ -63,7 +63,7 @@ function burst() {
   if (reduced) return;
   const b = $('burst');
   b.innerHTML = '';
-  const colors = ['var(--accent)', 'var(--accent)', '#eceef0', '#6a717a', '#ffb27a'];
+  const colors = ['var(--accent)', '#ffbb70', '#fff4ab', '#fff3d9', '#ff712c']; // the icon's colours
   for (let n = 0; n < 34; n++) {
     const i = document.createElement('i');
     const a = (n / 34) * Math.PI * 2 + Math.random() * 0.3;
