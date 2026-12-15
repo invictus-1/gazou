@@ -173,19 +173,24 @@ fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 /// Writes the whole file beside the old one and only then puts it in its place. If Gazou or the PC stops on
 /// the way, or the disk is full, the old one is still there. Call it with the lock.
 fn save(file: &Path, store: &Store) -> io::Result<()> {
+    publish(file, store, |part, bytes| {
+        let mut f = patiently(|| File::create_new(part))?;
+        f.write_all(bytes)?;
+        f.sync_all()
+    })
+}
+
+// Never truncate a previous, interrupted write or a link at the temporary name.
+// A failed write stays separate. No other window can publish that partial file.
+fn publish(file: &Path, store: &Store, write: impl FnOnce(&Path, &[u8]) -> io::Result<()>) -> io::Result<()> {
     let bytes = serde_json::to_vec(store)?;
-    let new = file.with_extension("tmp");
-    let done = (|| {
-        let mut f = patiently(|| File::create(&new))?;
-        f.write_all(&bytes)?;
-        f.sync_all()?;
-        drop(f);
-        patiently(|| fs::rename(&new, file))
-    })();
-    if done.is_err() {
-        let _ = fs::remove_file(&new);
+    let mut new = file.with_extension("tmp");
+    if fs::symlink_metadata(&new).is_ok_and(|m| m.is_file()) {
+        let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        new = file.with_extension(format!("{}-{}.tmp", std::process::id(), time.as_nanos()));
     }
-    done
+    write(&new, &bytes)?;
+    patiently(|| fs::rename(&new, file))
 }
 
 /// Makes a change to what the file holds now. Nothing is written if nothing changed.
@@ -406,9 +411,51 @@ mod tests {
         // What a Gazou that ended in the middle left behind isn't in the way.
         fs::write(d.join("ratings.tmp"), "{\"fold").unwrap();
         star(&f, "b.jpg", 1).unwrap();
-        assert_eq!(names(&d), ["ratings.json", "ratings.lock"]);
+        assert_eq!(names(&d), ["ratings.json", "ratings.lock", "ratings.tmp"]);
+        assert_eq!(fs::read(&f.with_extension("tmp")).unwrap(), b"{\"fold");
         assert_eq!(marks(&f, "c:\\made up").unwrap().marks.len(), 2);
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn two_windows_after_a_failed_write() {
+        for (case, code) in [("readonly", 5), ("full", 112), ("interrupted", 995)] {
+            let dir = std::env::temp_dir().join(format!("gazou-{case}-{}", std::process::id()));
+            fs::create_dir(&dir).unwrap();
+            let file = dir.join("ratings.json");
+            let key = at("shared.jpg");
+            star(&file, "shared.jpg", 4).unwrap();
+            let good = fs::read(&file).unwrap();
+            fs::copy(&file, dir.join("original.json")).unwrap();
+            {
+                let _first = locked(&file).unwrap();
+                let mut store = read_or_begin(&file).unwrap();
+                store.set(&key, Rating { flag: 1, stars: 4 });
+                let err = publish(&file, &store, |path, bytes| {
+                    if code != 5 {
+                        File::create_new(path)?.write_all(&bytes[..bytes.len() / 2])?;
+                    }
+                    Err(io::Error::from_raw_os_error(code))
+                }).unwrap_err();
+                assert_eq!(err.raw_os_error(), Some(code));
+                assert_eq!(fs::read(&file).unwrap(), good);
+            }
+            // Two contenders, both sharing the real lock and the same photo.
+            std::thread::scope(|scope| {
+                for (who, stars) in [("first", true), ("second", false)] {
+                    let (file, key) = (&file, &key);
+                    scope.spawn(move || {
+                        change(file, |s| {
+                            fs::copy(file, file.with_extension(who)).unwrap();
+                            let was = s.get(key);
+                            s.set(key, if stars { Rating { stars: 5, ..was } } else { Rating { flag: 1, ..was } });
+                        }).unwrap();
+                    });
+                }
+            });
+            assert_eq!(read_or_begin(&file).unwrap().get(&key), Rating { flag: 1, stars: 5 });
+            if code != 5 { assert!(read(&file.with_extension("tmp")).unwrap().is_none()); }
+        }
     }
 
     /// Not a test of its own: the other programs of the next test.
