@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { api, canView, Entry, Rating } from './api';
 import { Icon } from './ui';
@@ -50,8 +50,8 @@ function watch(el: Element, see: (visible: boolean) => void) {
   return () => io.unobserve(el);
 }
 
-const Thumb = memo(function Thumb({ entry, current, onSelect, index, flag, stars, onDragOut }: {
-  entry: Entry; current: boolean; index: number; onSelect: (i: number) => void; flag: number; stars: number; onDragOut?: (path: string) => void;
+const Thumb = memo(function Thumb({ entry, current, onSelect, index, flag, stars, onDragOut, total }: {
+  entry: Entry; current: boolean; index: number; onSelect: (i: number) => void; flag: number; stars: number; onDragOut?: (path: string) => void; total?: number;
 }) {
   const press = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
   const ref = useRef<HTMLButtonElement>(null);
@@ -69,12 +69,13 @@ const Thumb = memo(function Thumb({ entry, current, onSelect, index, flag, stars
     return () => { live = false; cancel(); };
   }, [visible, key]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (current) ref.current?.scrollIntoView({ block: 'nearest', inline: 'center' });
-  }, [current]);
+    if (current && !total) ref.current?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }, [current, total]);
 
   return (
     <button ref={ref} type="button" role="option" className={'gz-thumb app-thumb' + (flag === 2 ? ' is-rejected' : '')} aria-current={current} aria-selected={current}
-      title={entry.name} tabIndex={-1}
+      title={entry.name} tabIndex={-1} aria-posinset={total ? index + 1 : undefined} aria-setsize={total}
+      style={total ? { width: SLOT - GAP } : undefined}
       onPointerDown={(e) => { if (e.button === 0) press.current = { x: e.clientX, y: e.clientY, dragged: false }; }}
       onPointerMove={(e) => {
         const pr = press.current;
@@ -104,12 +105,15 @@ const Group = memo(function Group({ files, from, current, onSelect, ratings, onD
     <>
       {files.slice(from, from + GROUP).map((f, i) => {
         const r = ratings[f.name.toLowerCase()];
-        return <Thumb key={f.path} entry={f} index={from + i} current={i === current} onSelect={onSelect} flag={r?.flag ?? 0} stars={r?.stars ?? 0} onDragOut={onDragOut} />;
+        return <Thumb key={f.path} entry={f} index={from + i} current={i === current} onSelect={onSelect} flag={r?.flag ?? 0} stars={r?.stars ?? 0} onDragOut={onDragOut}
+          total={files.length > LARGE ? files.length : undefined} />;
       })}
     </>
   );
 });
-const GROUP = 200;
+const GROUP = 100;
+const LARGE = 2000;
+const GAP = 8, SLOT = 84 + GAP; // maximum thumbnail width and --space-2
 
 const NONE: Ratings = {};
 
@@ -120,15 +124,43 @@ export function Filmstrip({ files, index, onSelect, ratings, onDragOut }: {
   const latest = useRef(onSelect);
   latest.current = onSelect;
   const select = useCallback((i: number) => latest.current(i), []);
+  const large = files.length > LARGE;
+  const bar = useRef<HTMLDivElement>(null);
+  const [range, setRange] = useState({ left: 0, width: 0 });
+  const measure = useCallback(() => {
+    const el = bar.current;
+    if (el) setRange({ left: Math.floor(el.scrollLeft / SLOT / GROUP), width: Math.ceil(el.clientWidth / SLOT / GROUP) });
+  }, []);
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!large || !el) return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [large, measure]);
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!large || !el) return;
+    el.scrollLeft = (index + .5) * SLOT + 16 - el.clientWidth / 2;
+    measure();
+  }, [large, index, files.length, measure]);
+
+  // Leave space for unseen groups. A jump moves the scrollbar before paint.
+  const start = large ? Math.min(Math.floor((files.length - 1) / GROUP), Math.max(0, range.left - 1)) * GROUP : 0;
+  const end = large ? Math.min(files.length, (range.left + range.width + 2) * GROUP) : files.length;
+  const spacer = (count: number) => count > 0 && <span aria-hidden="true" style={{ flex: 'none', width: count * SLOT - GAP }} />;
   const groups = [];
-  for (let from = 0; from < files.length; from += GROUP) {
+  for (let from = start; from < end; from += GROUP) {
     const at = index - from;
     groups.push(<Group key={from} files={files} from={from} current={at >= 0 && at < GROUP ? at : -1} onSelect={select} ratings={ratings ?? NONE} onDragOut={onDragOut} />);
   }
   return (
-    <div className="gz-film" role="listbox" aria-label="Images in folder" aria-orientation="horizontal"
+    <div ref={bar} className="gz-film" role="listbox" aria-label="Images in folder" aria-orientation="horizontal"
+      onScroll={large ? measure : undefined}
       onWheel={(e) => { e.currentTarget.scrollLeft += e.deltaY + e.deltaX; }}>
+      {spacer(start)}
       {groups}
+      {spacer(files.length - end)}
     </div>
   );
 }
