@@ -184,11 +184,15 @@ try {
   check('so nothing else is overwritten', bytes('03-photo.jpg') === was[3] && !fs.existsSync(path.join(photos, '02-photo.jpg')));
   // The edited picture is still in memory: it can be saved as a copy. The Save dialog is filled in by save-dialog.ps1.
   check('the edited picture can still be saved as a copy', /Save a copy/.test(await a.toast()), await a.toast());
-  const copy = path.join(tmp, '02-rescued.png');
-  await a.ev("[...document.querySelectorAll('.app-toast button')].find((b) => b.textContent === 'Save a copy')?.click(); 1");
-  execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(path.dirname(fileURLToPath(import.meta.url)), 'save-dialog.ps1'), String(a.child.pid), copy], { stdio: 'ignore', timeout: 30000 });
-  await until(() => fs.existsSync(copy), 8000); await wait(500);
-  check('Save a copy writes the edited picture where it was asked to', fs.existsSync(copy) && fs.readFileSync(copy).subarray(1, 4).toString() === 'PNG' && /Saved 02-rescued.png/.test(await a.toast()) && bytes('03-photo.jpg') === was[3], await a.toast());
+  // GitHub's runner can't drive a real Save dialog, so this check runs only on a desktop (not when CI is set).
+  if (process.env.CI) console.log('SKIP Save a copy writes the edited picture where it was asked to - needs a real Save dialog, so it runs only on a desktop, not on GitHub');
+  else {
+    const copy = path.join(tmp, '02-rescued.png');
+    await a.ev("[...document.querySelectorAll('.app-toast button')].find((b) => b.textContent === 'Save a copy')?.click(); 1");
+    execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(path.dirname(fileURLToPath(import.meta.url)), 'save-dialog.ps1'), String(a.child.pid), copy], { stdio: 'ignore', timeout: 30000 });
+    await until(() => fs.existsSync(copy), 8000); await wait(500);
+    check('Save a copy writes the edited picture where it was asked to', fs.existsSync(copy) && fs.readFileSync(copy).subarray(1, 4).toString() === 'PNG' && /Saved 02-rescued.png/.test(await a.toast()) && bytes('03-photo.jpg') === was[3], await a.toast());
+  }
   fs.renameSync(path.join(tmp, '02-photo.jpg'), path.join(photos, '02-photo.jpg'));
   await a.close();
   a = await start('a');
