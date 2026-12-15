@@ -11,7 +11,16 @@ const NOTES: &str = "Problem notes";
 
 /// Every folder on the way to `file` is a real one, not a link to somewhere else.
 pub fn no_links(file: &Path) -> bool {
-    file.ancestors().skip(1).all(|d| fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()))
+    use std::os::windows::fs::MetadataExt;
+    file.is_absolute() && file.ancestors().skip(1).all(|d| match fs::symlink_metadata(d) {
+        Ok(m) => m.is_dir() && m.file_attributes() & 0x400 == 0,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    })
+}
+
+#[test]
+fn never_fall_back_to_a_relative_folder() {
+    assert!(!no_links(Path::new("Gazou.exe")));
 }
 
 /// "note-1234-20-0.txt", as Gazou names such a note, or the file that says which Gazou keeps the list.
@@ -25,13 +34,13 @@ fn is_note(name: &str) -> bool {
 /// whatever else is there, and nothing in a folder that is only a link. As administrator also nothing
 /// behind a link higher up, which anyone could have put there to lead this to a folder that isn't theirs.
 /// Says whether the list is gone.
-fn forget_problems(data: &Path, admin: bool) -> bool {
+fn forget_problems(data: &Path, _admin: bool) -> bool {
     const FILES: [&str; 3] = ["problems.txt", "problems.tmp", "open.txt"];
     let (list, notes) = (data.join(LIST), data.join(NOTES));
     let real = |d: &Path| fs::symlink_metadata(d).is_ok_and(|m| m.is_dir());
     let gone = || !real(&list) || FILES.iter().all(|f| fs::symlink_metadata(list.join(f)).is_err());
-    if admin && !no_links(&data.join("x")) {
-        return !data.exists() || gone();
+    if !no_links(&data.join("x")) {
+        return matches!(fs::symlink_metadata(data), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
     }
     // Another program may be reading one of them, so this is tried for a moment.
     for wait in [0, 250, 250, 500] {
@@ -65,8 +74,8 @@ pub fn forget(data: &[PathBuf], all: bool, admin: bool) -> String {
         left += "The list of problems Gazou kept (the file problems.txt) couldn't be deleted. It holds no names, only what went wrong and when. ";
     }
     for dir in data.iter().filter(|d| all && fs::symlink_metadata(d).is_ok()) {
-        if admin && !no_links(&dir.join("x")) {
-            left += &format!("{} leads to another folder through a link, so with administrator rights nothing in it was deleted. ", dir.display());
+        if !no_links(&dir.join("x")) {
+            left += &format!("{} could not be checked or leads through a link. Its contents were left alone. ", dir.display());
             continue;
         }
         let link = fs::symlink_metadata(dir).is_ok_and(|m| !m.is_dir());
@@ -186,9 +195,10 @@ mod tests {
         assert!(forget(&[root.join("up/other")], true, true).contains("through a link") && there(&other) == OURS.len());
         assert!(!no_links(&root.join("up/other/x")) && no_links(&other.join("x")));
         fs::remove_dir(root.join("up")).unwrap();
-        // With the person's own rights the list goes. Not keeping the settings takes away the link, not what it leads to.
-        assert!(forget(&[data.clone()], true, false).ends_with("is still there."));
-        assert!(there(&other) == 0 && other.join("settings.json").exists() && fs::symlink_metadata(&data).is_err());
+        // A linked data folder is just as private without administrator rights.
+        assert!(forget(&[data.clone()], true, false).contains("through a link"));
+        assert!(there(&other) == OURS.len() && other.join("settings.json").exists());
+        fs::rename(&data, root.join("kept-link")).unwrap();
 
         // The list's own folders are links: what they lead to isn't Gazou's.
         fill(&other);

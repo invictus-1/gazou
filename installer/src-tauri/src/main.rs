@@ -164,6 +164,9 @@ fn do_install(app: &AppHandle, opts: InstallOpts) -> Result<(), String> {
     let dir = install_dir();
     let exe = dir.join(EXE);
 
+    if !forget::no_links(&exe) || !forget::no_links(&start_menu_link()) {
+        return Err("The program or shortcut folder is missing or leads through a link.".into());
+    }
     // 0: prepare
     emit(0, 0.0);
     let mut tries = if opts.wait { 30 } else { 0 };
@@ -178,9 +181,9 @@ fn do_install(app: &AppHandle, opts: InstallOpts) -> Result<(), String> {
     emit(0, 1.0);
 
     // 1: copy Gazou (to a temp name first, so a failed copy never leaves a broken exe)
-    let tmp = dir.join("Gazou.exe.partial");
+    let tmp = dir.join(format!("Gazou-{}.exe.partial", std::process::id()));
     {
-        let mut f = fs::File::create(&tmp).map_err(err("Couldn't write Gazou"))?;
+        let mut f = fs::File::create_new(&tmp).map_err(err("Couldn't write Gazou"))?;
         let chunk = 512 * 1024;
         let total = PAYLOAD.len();
         for (i, part) in PAYLOAD.chunks(chunk).enumerate() {
@@ -197,11 +200,12 @@ fn do_install(app: &AppHandle, opts: InstallOpts) -> Result<(), String> {
     if let Ok(me) = std::env::current_exe() {
         let target = dir.join(UNINSTALLER);
         if me != target {
-            fs::copy(&me, &target).map_err(err("Couldn't add the uninstaller"))?;
+            write_sibling(&target, &fs::read(me).map_err(err("Couldn't read the uninstaller"))?)
+                .map_err(err("Couldn't add the uninstaller"))?;
         }
     }
 
-    let _ = fs::write(dir.join("Licences.txt"), LICENCES);
+    let _ = write_sibling(&dir.join("Licences.txt"), LICENCES.as_bytes());
 
     // 2: register for image files and in Settings → Apps
     emit(2, 0.0);
@@ -211,7 +215,7 @@ fn do_install(app: &AppHandle, opts: InstallOpts) -> Result<(), String> {
     // 3: shortcuts
     emit(3, 0.0);
     make_link(&exe, &start_menu_link())?;
-    if let Some(d) = desktop_link() {
+    if let Some(d) = desktop_link().filter(|d| forget::no_links(d)) {
         if opts.desktop {
             make_link(&exe, &d)?;
         } else {
@@ -226,6 +230,16 @@ fn do_install(app: &AppHandle, opts: InstallOpts) -> Result<(), String> {
     Ok(())
 }
 
+// Never truncate an existing link or hard link to write the new contents.
+fn write_sibling(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let part = path.with_extension(format!("{}.partial", std::process::id()));
+    let mut file = fs::File::create_new(&part)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(part, path)
+}
+
 fn make_link(exe: &Path, at: &Path) -> Result<(), String> {
     if let Some(p) = at.parent() {
         let _ = fs::create_dir_all(p);
@@ -233,7 +247,13 @@ fn make_link(exe: &Path, at: &Path) -> Result<(), String> {
     let mut link = mslnk::ShellLink::new(exe).map_err(|e| format!("Couldn't create a shortcut: {e:?}"))?;
     link.set_working_dir(exe.parent().map(|p| p.display().to_string()));
     link.set_name(Some("A fast, quiet image viewer".into()));
-    link.create_lnk(at).map_err(|e| format!("Couldn't create a shortcut: {e:?}"))
+    let staging = at.with_extension(format!("{}.partial", std::process::id()));
+    fs::create_dir(&staging).map_err(err("Couldn't prepare a shortcut"))?;
+    let part = staging.join("Gazou.lnk");
+    link.create_lnk(&part).map_err(|e| format!("Couldn't create a shortcut: {e:?}"))?;
+    fs::rename(part, at).map_err(err("Couldn't replace a shortcut"))?;
+    let _ = fs::remove_dir(staging);
+    Ok(())
 }
 
 fn register(dir: &Path, exe: &Path) -> std::io::Result<()> {
@@ -303,8 +323,8 @@ fn do_uninstall(app: &AppHandle, opts: UninstallOpts) -> Result<String, String> 
     emit(0, 0.0);
     // Before anything is gone: what stays behind a link would have no uninstaller any more.
     let admin = forget::raised();
-    if admin && dir.exists() && !forget::no_links(&exe) {
-        return Err(format!("{} leads to another folder through a link, and with administrator rights nothing behind a link is deleted. Start this without those rights, or delete that folder yourself.", dir.display()));
+    if !forget::no_links(&exe) || !forget::no_links(&start_menu_link()) {
+        return Err("The program or shortcut folder could not be checked or leads through a link. Nothing was removed.".into());
     }
     if in_use(&exe) {
         return Err("in_use".into());
@@ -313,7 +333,7 @@ fn do_uninstall(app: &AppHandle, opts: UninstallOpts) -> Result<String, String> 
 
     // 1: shortcuts
     let _ = fs::remove_file(start_menu_link());
-    if let Some(d) = desktop_link() {
+    if let Some(d) = desktop_link().filter(|d| forget::no_links(d)) {
         let _ = fs::remove_file(d);
     }
     emit(1, 1.0);
@@ -376,8 +396,13 @@ fn quit(app: AppHandle, state: State<AppState>) {
 fn step_aside(state: &AppState) {
     if let Some(dir) = state.cleanup.lock().unwrap().take() {
         // A running exe can't be deleted, but it can be moved. Then the install folder goes.
-        let _ = fs::rename(dir.join(UNINSTALLER), std::env::temp_dir().join(format!("gazou-uninstalled-{}.tmp", std::process::id())));
-        let _ = fs::remove_dir_all(&dir);
+        if !forget::no_links(&dir.join(UNINSTALLER)) { return; }
+        let parked = std::env::temp_dir().join(format!("gazou-uninstalled-{}", std::process::id()));
+        if fs::create_dir(&parked).is_err() { return; }
+        let _ = fs::rename(dir.join(UNINSTALLER), parked.join("uninstaller.tmp"));
+        let _ = fs::rename(dir.join("Licences.txt"), parked.join("Licences.txt"));
+        // Only an empty folder can go. A photo or a third-party file stays put.
+        let _ = fs::remove_dir(&dir);
     }
 }
 
