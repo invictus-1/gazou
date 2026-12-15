@@ -21,7 +21,16 @@ body { user-select: none; -webkit-user-select: none; cursor: default; }
 @container (max-width: 455px) {
   .app-topbar > .gz-toolbar { flex-wrap: nowrap; justify-content: start; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
   .app-topbar .gz-toolbar > * { flex-shrink: 0; }
+  /* The bar scrolls here, and a scrolling bar cuts off what sticks out of it. So a tooltip hangs from the
+     top bar instead: it still starts centred on its button (as the button's only flex item) and moves below it.
+     A blurred bar would hold its tooltips in, so here the bar is nearly solid instead. */
+  .app-topbar > .gz-toolbar { -webkit-backdrop-filter: none; backdrop-filter: none; background: color-mix(in srgb, var(--surface) 94%, transparent); }
+  .app-topbar .gz-toolbar .gz-iconbtn { position: static; }
+  /* WebView2 places it as if the bar weren't scrolled, so App.tsx gives how far it is (--bar-scroll). */
+  .app-topbar .gz-toolbar .gz-tip { top: auto; left: auto; transform: translate(calc(-1 * var(--bar-scroll, 0px)), calc(50% + var(--size-hit) / 2 + 8px)); }
 }
+/* A divider that lands at the start or end of a wrapped row has nothing to divide (App.tsx marks it). */
+.app-topbar .gz-divider.app-row-edge { visibility: hidden; }
 .app-hidden { opacity: 0; transform: translateY(-8px); pointer-events: none !important; }
 .app-hidden * { pointer-events: none !important; }
 .app-slideshow { position: absolute; bottom: var(--space-4); left: 50%; transform: translateX(-50%); display: inline-flex; gap: var(--space-2); align-items: center;

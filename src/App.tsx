@@ -1223,6 +1223,28 @@ export default function App() {
       action: { label: 'Get it', run: () => { if (heic) { api.openStore('hevc'); api.openStore('heif'); } else api.openStore('raw'); } } });
   }, [viewError]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Marks a divider that wrapped to the start or end of a row of the top bar, so it can be hidden there.
+   * Hidden, not removed: its room stays, so the rows don't wrap differently because of it. */
+  const rowEdges = useRef<() => void>();
+  const watchRowEdges = useCallback((top: HTMLDivElement | null) => {
+    rowEdges.current?.();
+    rowEdges.current = undefined;
+    if (!top) return;
+    const mark = () => {
+      const mid = (el: Element) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; };
+      for (const d of top.querySelectorAll('.gz-divider')) {
+        const y = mid(d), apart = (el: Element | null) => !el || Math.abs(mid(el) - y) > 8;
+        d.classList.toggle('app-row-edge', apart(d.previousElementSibling) || apart(d.nextElementSibling));
+      }
+    };
+    const sizes = new ResizeObserver(mark), parts = new MutationObserver(mark);
+    sizes.observe(top);
+    if (top.firstElementChild) sizes.observe(top.firstElementChild);
+    parts.observe(top, { childList: true, subtree: true });
+    mark();
+    rowEdges.current = () => { sizes.disconnect(); parts.disconnect(); };
+  }, []);
+
   /* ---------- render ---------- */
   const transparent = ['png', 'webp', 'gif', 'svg', 'ico', 'avif'].includes(ext(path));
   const chromeHidden = fullscreen && idle;
@@ -1231,7 +1253,8 @@ export default function App() {
 
   const toolbar = current && (
     // When the bar scrolls sideways (a narrow window with a side panel), a tool reached with Tab is shown whole.
-    <div className={'app-topbar' + (chromeHidden ? ' app-hidden' : '')} onFocus={(e) => e.target.scrollIntoView({ block: 'nearest', inline: 'nearest' })}>
+    <div ref={watchRowEdges} className={'app-topbar' + (chromeHidden ? ' app-hidden' : '')} onFocus={(e) => e.target.scrollIntoView({ block: 'nearest', inline: 'nearest' })}
+      onScrollCapture={(e) => { const bar = e.target as HTMLElement; bar.style.setProperty('--bar-scroll', `${bar.scrollLeft}px`); }}>
       <Toolbar>
         <FileTitle name={current.name} index={index + 1} total={files.length} />
         {culling && filter !== 'all' && <span className="app-filter-chip" title="Only some images are shown">{FILTERS.find(([f]) => f === filter)![1]}</span>}
