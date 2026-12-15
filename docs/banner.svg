@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 292" width="1280" height="292" role="img" aria-label="Gazou · A picture viewer for Windows">
+ <defs>
+  <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#292538"/><stop offset=".55" stop-color="#b5504d"/><stop offset="1" stop-color="#ffb757"/></linearGradient>
+  <linearGradient id="sun" x2="0" y2="1"><stop stop-color="#fff9cc"/><stop offset="1" stop-color="#ffb044"/></linearGradient>
+  <linearGradient id="ink"><stop stop-color="#101014"/><stop offset=".41" stop-color="#101014"/><stop offset="1" stop-color="#101014" stop-opacity="0"/></linearGradient>
+ </defs>
+ <path fill="url(#sky)" d="M0 0h1280v292H0z"/>
+ <circle fill="url(#sun)" cx="977" cy="149" r="86"/>
+ <path fill="#803d4b" d="m400 210 350-83 63 30 43-8 115 42 169-76 75 32 65-18v163H400"/>
+ <path fill="#3f2738" d="m470 235 239-78 64 34 45-10 149 53 123-38 43-27 33 8 114-54v169H470"/>
+ <path fill="#14141d" d="m430 210 210-30 340 90 300-80v102H430"/>
+ <path fill="url(#ink)" d="M0 0h890v292H0z"/>
+ <g stroke="#ffe19b" stroke-width="3" fill="none"><path d="M734 83V42h48m393 0h48v41m0 126v41h-48m-393 0h-48v-41"/></g>
+ <g font-family="Segoe UI, sans-serif"><text x="82" y="159" font-size="108" letter-spacing="-4" font-weight="600" fill="#fffcf6">Gazou</text><text x="90" y="218" font-size="30" fill="#ffd28b">A picture viewer for Windows</text></g>
+</svg>

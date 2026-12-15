@@ -1,3 +1,5 @@
+![Gazou](docs/banner.svg)
+
 <div align="center">
 
 <img src="src-tauri/icons/128x128@2x.png" width="112" alt="Gazou icon" />
@@ -8,6 +10,8 @@
 
 Double-click a photo and it's there, fitted to the window. Press → and the next one is already loaded.<br/>
 No ads, no account, no cloud, no waiting.
+
+[Install Gazou](#install) · [Build from source](#for-developers)
 
 [![Download for Windows](https://img.shields.io/github/v/release/invictus-1/gazou?label=Download%20for%20Windows&style=for-the-badge&color=ff8a3d)](https://github.com/invictus-1/gazou/releases/latest)
 
