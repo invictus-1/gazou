@@ -1018,21 +1018,38 @@ async fn move_to_folder(path: String, folder: String) -> Result<String, String> 
         if from.parent().map(|d| same_place(d, &dir)).unwrap_or(false) && from.file_name() == to.file_name() {
             return Ok(path);
         }
-        match fs::rename(&from, &to) {
-            Ok(()) => {}
-            // ERROR_NOT_SAME_DEVICE: another drive.
-            Err(e) if e.raw_os_error() == Some(17) => {
-                fs::copy(&from, &to).map_err(|e| move_error(e, &from))?;
-                if let Err(e) = fs::remove_file(&from) {
-                    let _ = fs::remove_file(&to);
-                    return Err(move_error(e, &from));
-                }
-            }
-            Err(e) => return Err(move_error(e, &from)),
+        move_new(&from, &to).map_err(|e| move_error(e, &from))?;
+        // Windows can finish a cross-drive copy but leave the original in place.
+        if !matches!(from.try_exists(), Ok(false)) {
+            return Err("The copy was made, but the original may still be there. Check both folders.".into());
         }
         Ok(to.to_string_lossy().into_owned())
     })
     .await
+}
+
+// Another Gazou may have picked the same free name. Never replace its picture.
+fn move_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_COPY_ALLOWED, MOVEFILE_WRITE_THROUGH};
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let (src, dst) = (wide(from), wide(to));
+    if unsafe { MoveFileExW(src.as_ptr(), dst.as_ptr(), MOVEFILE_COPY_ALLOWED | MOVEFILE_WRITE_THROUGH) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[test]
+fn two_windows_picking_the_same_name_keep_both_pictures() {
+    let dir = std::env::temp_dir().join(format!("gazou-move-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let (a, b) = (dir.join("one.jpg"), dir.join("two.jpg"));
+    fs::write(&a, b"first").unwrap();
+    fs::write(&b, b"second").unwrap();
+    assert!(move_new(&a, &b).is_err());
+    assert_eq!(fs::read(a).unwrap(), b"first");
+    assert_eq!(fs::read(b).unwrap(), b"second");
 }
 
 fn move_error(e: std::io::Error, path: &Path) -> String {
