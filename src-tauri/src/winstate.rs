@@ -166,19 +166,36 @@ pub fn track<R: Runtime>(win: &Window<R>) {
     }
 }
 
-/// Shows the main window the way it should open. Returns true if it opened fullscreen.
-#[tauri::command]
-pub fn show_main<R: Runtime>(window: WebviewWindow<R>) -> bool {
-    let (mode, maximized, fullscreen, minimized) = window
-        .try_state::<Saved>()
-        .and_then(|s| s.0.lock().ok().map(|s| (s.mode, s.maximized, s.fullscreen, s.minimized)))
-        .unwrap_or((StartMode::Maximized, true, false, false));
-    let (max, full) = match mode {
+/// Maximized and fullscreen, as Gazou opens. Gazou is only ever started by hand (Start menu, desktop,
+/// taskbar or a photo opened from Explorer), so it never opens minimized, even if it was closed that way
+/// (Chris's suite rule). It then opens as it was before it was minimized: `track` keeps that while minimized.
+fn opening(mode: StartMode, maximized: bool, fullscreen: bool) -> (bool, bool) {
+    match mode {
         StartMode::Last => (maximized, fullscreen),
         StartMode::Maximized => (true, false),
         // Leaving fullscreen then goes to the remembered window, as F11 would.
         StartMode::Fullscreen => (maximized, true),
-    };
+    }
+}
+
+#[test]
+fn closed_minimized_opens_as_before() {
+    // Maximized, then minimized, then closed: it opens maximized.
+    let left: WindowState = serde_json::from_str(r#"{"mode":"last","maximized":true,"minimized":true}"#).unwrap();
+    assert_eq!(opening(left.mode, left.maximized, left.fullscreen), (true, false));
+    // A normal window, minimized and closed: it opens as the normal window.
+    let left: WindowState = serde_json::from_str(r#"{"mode":"last","maximized":false,"minimized":true}"#).unwrap();
+    assert_eq!(opening(left.mode, left.maximized, left.fullscreen), (false, false));
+}
+
+/// Shows the main window the way it should open. Returns true if it opened fullscreen.
+#[tauri::command]
+pub fn show_main<R: Runtime>(window: WebviewWindow<R>) -> bool {
+    let (mode, maximized, fullscreen) = window
+        .try_state::<Saved>()
+        .and_then(|s| s.0.lock().ok().map(|s| (s.mode, s.maximized, s.fullscreen)))
+        .unwrap_or((StartMode::Maximized, true, false));
+    let (max, full) = opening(mode, maximized, fullscreen);
     if max {
         let _ = window.maximize();
     }
@@ -186,11 +203,7 @@ pub fn show_main<R: Runtime>(window: WebviewWindow<R>) -> bool {
         let _ = window.set_fullscreen(true);
     }
     let _ = window.show();
-    if mode == StartMode::Last && minimized {
-        let _ = window.minimize();
-    } else {
-        let _ = window.set_focus();
-    }
+    let _ = window.set_focus();
     full
 }
 
