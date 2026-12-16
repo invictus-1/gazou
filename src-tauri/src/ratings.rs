@@ -175,8 +175,13 @@ fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 fn save(file: &Path, store: &Store) -> io::Result<()> {
     publish(file, store, |part, bytes| {
         let mut f = patiently(|| File::create_new(part))?;
-        f.write_all(bytes)?;
-        f.sync_all()
+        // From here the file is this write's own: a failed one leaves no folder names behind.
+        let done = f.write_all(bytes).and_then(|()| f.sync_all());
+        if done.is_err() {
+            drop(f);
+            let _ = fs::remove_file(part);
+        }
+        done
     })
 }
 
@@ -190,7 +195,7 @@ fn publish(file: &Path, store: &Store, write: impl FnOnce(&Path, &[u8]) -> io::R
         new = file.with_extension(format!("{}-{}.tmp", std::process::id(), time.as_nanos()));
     }
     write(&new, &bytes)?;
-    patiently(|| fs::rename(&new, file))
+    patiently(|| fs::rename(&new, file)).inspect_err(|_| drop(fs::remove_file(&new)))
 }
 
 /// Makes a change to what the file holds now. Nothing is written if nothing changed.

@@ -77,13 +77,20 @@ fn fits((x, y, w, h): Bounds, (a, b, width, height): Bounds) -> bool {
         && i64::from(y) + i64::from(h) <= i64::from(b) + i64::from(height)
 }
 
+/// The part of a window that shows. Windows 10 and 11 count an invisible resize border on the left,
+/// right and bottom, so a window snapped to the edge of the screen starts a few pixels off it.
+fn visible((x, y, w, h): Bounds, frame: (u32, u32)) -> Bounds {
+    let side = frame.0 / 2;
+    (x.saturating_add(side as i32), y, w, h.saturating_add(frame.1.saturating_sub(side)))
+}
+
 fn fit(old: Bounds, work: Bounds, scale: f64, frame: (u32, u32), keep: bool) -> Bounds {
     let (x, y, w, h) = old;
     let (a, b, width, height) = work;
     let size = |v: u32, min: f64, limit: u32, border| v.max((min * scale).ceil() as u32).min(limit.saturating_sub(border).max(1));
-    let (w, h) = (size(w, 480., width, frame.0), size(h, 360., height, frame.1));
+    let (w, h) = (size(w, 480., width, frame.0), size(h, 360., height, frame.1.saturating_sub(frame.0 / 2)));
     let outer = (w.saturating_add(frame.0), h.saturating_add(frame.1));
-    if keep && fits((x, y, outer.0, outer.1), work) { return (x, y, w, h); }
+    if keep && fits(visible((x, y, w, h), frame), work) { return (x, y, w, h); }
     (a.saturating_add((width.saturating_sub(outer.0) / 2) as i32),
      b.saturating_add((height.saturating_sub(outer.1) / 2) as i32), w, h)
 }
@@ -95,6 +102,9 @@ fn old_windows_and_missing_screens() {
     let main = (0, 40, 1920, 1040);
     assert_eq!(fit((-1900, 40, 900, 600), main, 2., (16, 40), false), (472, 180, 960, 720));
     assert_eq!(fit((40, 60, 800, 600), main, 1., (16, 40), true), (40, 60, 800, 600));
+    // Snapped to the left half: the invisible border starts 8 px left of the screen.
+    assert_eq!(fit((-8, 40, 960, 1009), main, 1., (16, 39), true), (-8, 40, 960, 1009));
+    assert!(fits(visible((-8, 40, 960, 1009), (16, 39)), main) && !fits((-8, 40, 976, 1048), main));
     assert!(!fits((i32::MAX, 100, u32::MAX, 600), main));
     assert_eq!(fit((0, -200, u32::MAX, 1), main, 1., (16, 40), false), (0, 360, 1904, 360));
 }
@@ -106,7 +116,7 @@ pub fn restore<R: Runtime>(win: &WebviewWindow<R>) {
     if let Some(old) = state.bounds {
         let frame = win.outer_size().ok().zip(win.inner_size().ok()).map_or((0, 0), |(o, i)|
             (o.width.saturating_sub(i.width), o.height.saturating_sub(i.height)));
-        let outer = (old.0, old.1, old.2.saturating_add(frame.0), old.3.saturating_add(frame.1));
+        let outer = visible(old, frame);
         let screen = win.available_monitors().unwrap_or_default().into_iter().find(|m|
             state.screen.as_ref().is_none_or(|s| m.name() == Some(s)) && fits(outer, area(m)));
         let keep = screen.is_some();

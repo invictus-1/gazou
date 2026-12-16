@@ -119,6 +119,8 @@ body { margin: 0; font-family: var(--font-sans); font-size: 13px; line-height: 1
 .gz-thumb img { height: 100%; width: auto; display: block; }
 .gz-thumb:hover { opacity: 1; box-shadow: 0 0 0 1px var(--line-strong); }
 .gz-thumb[aria-current="true"] { opacity: 1; box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+/* Rose: red photos meet the accent at their edge, so its ring is a pixel wider (Chris, round 2). */
+[data-theme="rose"] .gz-thumb[aria-current="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 5px var(--accent); }
 
 /* ViewerStage */
 .gz-stage { position: relative; overflow: hidden; background: var(--canvas); display: flex; align-items: center; justify-content: center; flex: 1; min-height: 0; min-width: 0; user-select: none; }
