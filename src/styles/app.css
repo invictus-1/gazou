@@ -99,6 +99,9 @@ body { user-select: none; -webkit-user-select: none; cursor: default; }
 .app-update-auto { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-muted); cursor: pointer; }
 .app-update-auto input { accent-color: var(--accent); margin: 0; }
 .app-empty-wrap { position: relative; }
+/* Shown only while a slow first picture (a network computer) keeps Gazou waiting. */
+.app-opening { position: absolute; inset: 0; margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 0 32px; text-align: center; color: var(--ink); }
+.app-opening span { color: var(--ink-muted); font-size: 12px; overflow-wrap: anywhere; max-width: 100%; }
 .app-empty-foot { position: absolute; left: 0; right: 0; bottom: 32px; display: flex; justify-content: center; }
 .app-empty-foot .gz-btn { color: var(--ink-muted); }
 .app-empty-foot .gz-btn:hover { color: var(--ink); }

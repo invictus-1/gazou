@@ -187,7 +187,9 @@ fn launch() -> &'static Launch {
         let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
         let settings = args.iter().any(|a| a.as_os_str() == "--settings");
         // Made absolute: a relative path (from a command line) has no folder to list or to serve.
-        let path = args.into_iter().find(|p| p.exists()).map(|p| std::path::absolute(&p).unwrap_or(p).to_string_lossy().into_owned());
+        // Not looked at on disk here, before the window exists: a photo on a network computer that
+        // doesn't answer would keep Gazou invisible for half a minute. The page opens it, shown.
+        let path = args.into_iter().find(|p| !p.as_os_str().is_empty() && !p.to_string_lossy().starts_with("--")).map(|p| std::path::absolute(&p).unwrap_or(p).to_string_lossy().into_owned());
         Launch { path, settings }
     })
 }
@@ -224,14 +226,19 @@ fn leave_folder() {
 /// Just the image Gazou was launched with, as a one-file folder: enough to start showing it at
 /// once, while the whole folder is listed (which can wait on a busy File Explorer).
 #[tauri::command]
-fn launch_entry(app: AppHandle) -> Option<Folder> {
+async fn launch_entry(app: AppHandle) -> Result<Option<Folder>, String> {
+    // Off the main thread: the picture may be on a network computer that takes its time.
+    slow(move || Ok(launch_file(&app))).await
+}
+
+fn launch_file(app: &AppHandle) -> Option<Folder> {
     let p = PathBuf::from(launch_path()?);
     if !is_image(&p) {
         return None;
     }
     let meta = fs::metadata(&p).ok().filter(|m| m.is_file())?;
     let folder = p.parent()?.to_string_lossy().into_owned();
-    let base = folderhost::base_for(&app, &folder);
+    let base = folderhost::base_for(app, &folder);
     let entry = Entry {
         stamp: stamp(&meta),
         name: p.file_name()?.to_string_lossy().into_owned(),

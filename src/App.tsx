@@ -92,6 +92,7 @@ export default function App() {
   const [curPath, setCurPath] = useState('');
   const [folder, setFolder] = useState('');
   const [loading, setLoading] = useState(true);
+  const [opening, setOpening] = useState<string | null>(null);
   const [ratings, setRatings] = useState<Record<string, Rating>>({});
   const [filter, setFilter] = useState<Filter>('all');
   const ratingOf = (e: Entry | undefined) => (e && ratings[e.name.toLowerCase()]) || NO_RATING;
@@ -377,7 +378,12 @@ export default function App() {
     const reveal = () => { if (shown) return; shown = true; api.showMain().then(setFullscreen).catch(() => { win.show(); win.setFocus(); }); };
     const late = setTimeout(reveal, 3000);
     const show = () => { clearTimeout(late); setLoading(false); performance.mark('gz-listed'); reveal(); };
-    openFolder(first).finally(show);
+    api.launchPath().then((p) => { if (p) setOpening(p); }, () => {});
+    const launched = first.catch(async (e) => {
+      const p = await api.launchPath().catch(() => null);
+      throw p ? `Couldn't open ${p}. The computer or drive it's on didn't answer, or the picture isn't there any more.` : e;
+    });
+    openFolder(launched).finally(show);
     first.then((one) => {
       if (!one) return;
       listing.then((all) => {
@@ -1402,7 +1408,11 @@ export default function App() {
     <div className="gz-window app" onMouseMove={fullscreen ? wake : undefined} onClick={() => menu && setMenu(null)}>
       <div className="gz-window-main">
         <div className="app-stage-col">
-          {loading ? <div className="gz-stage" /> : !current ? (
+          {loading ? (
+            <div className="gz-stage">
+              {opening && <p className="app-opening" role="status">Opening {baseName(opening)}…<span>{opening}</span></p>}
+            </div>
+          ) : !current ? (
             <div className="app-empty-wrap">
               <EmptyState onOpen={pickFile} over={dragOver} recent={recent} onOpenRecent={openPath} />
               <div className="app-empty-foot">
