@@ -371,7 +371,12 @@ export default function App() {
     const early = (window as { __gazouEarly?: { folder: Promise<Folder | null>; entry?: Promise<Folder | null> } }).__gazouEarly;
     const listing = early ? early.folder : api.launchPath().then((p) => (p ? api.listFolder(p, sortRef.current) : null));
     const first = early?.entry ? early.entry.catch(() => null).then((f) => f ?? listing) : listing;
-    const show = () => { setLoading(false); performance.mark('gz-listed'); api.showMain().then(setFullscreen).catch(() => { win.show(); win.setFocus(); }); };
+    // The window is shown from here only, once. A first picture that is slow to come (a network drive
+    // that doesn't answer) never keeps it hidden: after 3 seconds it shows, still loading.
+    let shown = false;
+    const reveal = () => { if (shown) return; shown = true; api.showMain().then(setFullscreen).catch(() => { win.show(); win.setFocus(); }); };
+    const late = setTimeout(reveal, 3000);
+    const show = () => { clearTimeout(late); setLoading(false); performance.mark('gz-listed'); reveal(); };
     openFolder(first).finally(show);
     first.then((one) => {
       if (!one) return;
@@ -396,7 +401,7 @@ export default function App() {
       else if (t === 'drop') { setDragOver(false); const p = e.payload.paths[0]; if (p) guardRef.current(() => openPath(p)); }
       else setDragOver(false);
     });
-    return () => { un.then((f) => f()); };
+    return () => { clearTimeout(late); un.then((f) => f()); };
   }, [openPath]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { document.documentElement.dataset.theme = shownTheme; ls.set('theme', theme); }, [theme, shownTheme]);
@@ -1206,7 +1211,10 @@ export default function App() {
     return () => window.removeEventListener('keydown', h, true);
   }, []);
 
-  // Closing the window with unsaved edits asks first.
+  // Closing the window with unsaved edits asks first. Listened to once: while a new listener replaced
+  // the old one (on every picture), a close asked for in between was lost and the window stayed open.
+  const closePath = useRef(path);
+  closePath.current = path;
   useEffect(() => {
     const w = getCurrentWindow();
     const un = w.onCloseRequested(async (e) => {
@@ -1215,10 +1223,10 @@ export default function App() {
       await flushRotation.current();
       if (!(await marksSavedRef.current('Close Gazou once more to leave all the same.'))) return;
       if (!dirtyRef.current) { w.destroy(); return; }
-      setDialog({ kind: 'unsaved', path, then: () => { dirtyRef.current = false; w.destroy(); } });
+      setDialog({ kind: 'unsaved', path: closePath.current, then: () => { dirtyRef.current = false; w.destroy(); } });
     });
     return () => { un.then((f) => f()); };
-  }, [path]);
+  }, []);
 
   // A codec Windows is missing: offer the Microsoft Store pages.
   useEffect(() => {
