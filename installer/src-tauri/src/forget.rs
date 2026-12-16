@@ -72,35 +72,38 @@ fn forget_problems(data: &Path, _admin: bool) -> bool {
     gone()
 }
 
-/// Takes the list of problems away, and with `all` the settings and the small copies of pictures too.
-/// `data`: Gazou's folders, the one with the list first. Says what had to stay, or nothing.
 /// Removes all it can of `dir`, never through a link: a link inside is removed itself, and what it
-/// leads to stays. The answer is the first thing that had to stay, or nothing if `dir` is gone.
-fn clear(dir: &Path) -> Option<PathBuf> {
-    let mut stuck = None;
+/// leads to stays. The answer is everything that had to stay, or nothing if `dir` is gone. A folder is
+/// only in it if it's what won't go, not because something in it stayed.
+fn clear(dir: &Path) -> Vec<PathBuf> {
+    let mut stuck = vec![];
     match fs::read_dir(dir) {
         Ok(entries) => {
             for p in entries.map(|e| e.map(|e| e.path())) {
-                let Ok(p) = p else { stuck = stuck.or_else(|| Some(dir.to_path_buf())); continue };
-                let left = match fs::symlink_metadata(&p) {
-                    Ok(m) if m.file_type().is_symlink() => fs::remove_dir(&p).or_else(|_| fs::remove_file(&p)).err().map(|_| p.clone()),
-                    Ok(m) if m.is_dir() => clear(&p),
-                    Ok(_) => fs::remove_file(&p).err().map(|_| p.clone()),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-                    Err(_) => Some(p.clone()),
-                };
-                stuck = stuck.or(left);
+                let Ok(p) = p else { stuck.push(dir.to_path_buf()); continue };
+                match fs::symlink_metadata(&p) {
+                    Ok(m) if m.file_type().is_symlink() => if fs::remove_dir(&p).or_else(|_| fs::remove_file(&p)).is_err() { stuck.push(p) },
+                    Ok(m) if m.is_dir() => stuck.extend(clear(&p)),
+                    Ok(_) => if fs::remove_file(&p).is_err() { stuck.push(p) },
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => stuck.push(p),
+                }
             }
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-        Err(_) => stuck = Some(dir.to_path_buf()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return stuck,
+        Err(_) => stuck.push(dir.to_path_buf()),
     }
-    match fs::remove_dir(dir) {
-        Ok(()) => None,
-        Err(_) => stuck.or_else(|| Some(dir.to_path_buf())),
+    if fs::remove_dir(dir).is_ok() {
+        return vec![];
     }
+    if stuck.is_empty() {
+        stuck.push(dir.to_path_buf());
+    }
+    stuck
 }
 
+/// Takes the list of problems away, and with `all` the settings and the small copies of pictures too.
+/// `data`: Gazou's folders, the one with the list first. Says what had to stay, or nothing.
 pub fn forget(data: &[PathBuf], all: bool, admin: bool) -> String {
     let mut left = String::new();
     if data.first().is_some_and(|d| !forget_problems(d, admin)) {
@@ -119,10 +122,13 @@ pub fn forget(data: &[PathBuf], all: bool, admin: bool) -> String {
                 break;
             }
         }
-        // Something in it won't go (a folder WebView2 made while Gazou ran as administrator can't be
-        // deleted by a normal user): the rest still goes, and what stayed is named.
-        if let Some(stuck) = fs::symlink_metadata(dir).is_ok().then(|| clear(dir)).flatten() {
-            left += &format!("Everything else was removed, but {} couldn't be deleted. You can delete the folder {} yourself, as administrator if Windows refuses. ", stuck.display(), dir.display());
+        // Something in it won't go (folders WebView2 made while Gazou ran as administrator can't be
+        // deleted by a normal user): the rest still goes, and what stayed is named, the first by name
+        // and the others by how many they are.
+        let stuck = if fs::symlink_metadata(dir).is_ok() { clear(dir) } else { vec![] };
+        if let Some(first) = stuck.first() {
+            let more = if stuck.len() > 1 { format!(" and {} more", stuck.len() - 1) } else { String::new() };
+            left += &format!("Everything else was removed, but {}{more} couldn't be deleted. You can delete the folder {} yourself, as administrator if Windows refuses. ", first.display(), dir.display());
         } else if link {
             left += &format!("{} only led to another folder through a link. The link is gone, and what it led to is still there. ", dir.display());
         }
@@ -268,7 +274,21 @@ mod tests {
         icacls(&["/remove:d", "*S-1-1-0"]);
         assert!(left.contains("1.0 couldn't be deleted") && left.contains("as administrator"), "{left}");
         assert!(locked.join("x.dll").exists() && !data.join("settings.json").exists() && !data.join("thumbs").exists() && there(&data) == 0);
+        assert!(!left.contains("more"), "only one stayed: {left}");
         assert!(!data.join("EBWebView").join("elsewhere").exists() && there(&other) == OURS.len() && other.join("settings.json").exists());
+
+        // Two such folders (WebView2 makes several): one is named, and the other is counted.
+        let second = data.join("EBWebView").join("Other").join("2.0");
+        fs::create_dir_all(&second).unwrap();
+        fs::write(second.join("y.dll"), "y").unwrap();
+        for d in [&locked, &second] {
+            assert!(Command::new("icacls").arg(d).args(["/deny", "*S-1-1-0:(RD,DE,DC)"]).output().unwrap().status.success());
+        }
+        let left = forget(&[data.clone()], true, false);
+        for d in [&locked, &second] {
+            assert!(Command::new("icacls").arg(d).args(["/remove:d", "*S-1-1-0"]).output().unwrap().status.success());
+        }
+        assert!(left.contains("1.0 and 1 more couldn't be deleted"), "{left}");
         fs::remove_dir_all(&root).unwrap();
     }
 }

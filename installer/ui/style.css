@@ -133,7 +133,7 @@ body.go .screen.on .st { animation: rise 600ms var(--ease-out) forwards; animati
 
 .eyebrow { margin: 0 0 6px; font-family: var(--font-mono); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent-ink); }
 h1 { margin: 0 0 8px; font-size: 26px; line-height: 1.2; font-weight: 600; letter-spacing: -.01em; }
-.lead { margin: 0 0 18px; color: var(--ink-muted); max-width: 380px; }
+.lead { margin: 0 0 18px; color: var(--ink-muted); max-width: 380px; overflow-wrap: anywhere; }
 .hint { margin: 10px 0 0; font-size: 12px; color: var(--ink-muted); }
 .hint b { color: var(--ink); font-weight: 500; }
 
