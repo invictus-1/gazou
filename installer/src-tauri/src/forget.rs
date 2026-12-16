@@ -74,6 +74,33 @@ fn forget_problems(data: &Path, _admin: bool) -> bool {
 
 /// Takes the list of problems away, and with `all` the settings and the small copies of pictures too.
 /// `data`: Gazou's folders, the one with the list first. Says what had to stay, or nothing.
+/// Removes all it can of `dir`, never through a link: a link inside is removed itself, and what it
+/// leads to stays. The answer is the first thing that had to stay, or nothing if `dir` is gone.
+fn clear(dir: &Path) -> Option<PathBuf> {
+    let mut stuck = None;
+    match fs::read_dir(dir) {
+        Ok(entries) => {
+            for p in entries.map(|e| e.map(|e| e.path())) {
+                let Ok(p) = p else { stuck = stuck.or_else(|| Some(dir.to_path_buf())); continue };
+                let left = match fs::symlink_metadata(&p) {
+                    Ok(m) if m.file_type().is_symlink() => fs::remove_dir(&p).or_else(|_| fs::remove_file(&p)).err().map(|_| p.clone()),
+                    Ok(m) if m.is_dir() => clear(&p),
+                    Ok(_) => fs::remove_file(&p).err().map(|_| p.clone()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(_) => Some(p.clone()),
+                };
+                stuck = stuck.or(left);
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => stuck = Some(dir.to_path_buf()),
+    }
+    match fs::remove_dir(dir) {
+        Ok(()) => None,
+        Err(_) => stuck.or_else(|| Some(dir.to_path_buf())),
+    }
+}
+
 pub fn forget(data: &[PathBuf], all: bool, admin: bool) -> String {
     let mut left = String::new();
     if data.first().is_some_and(|d| !forget_problems(d, admin)) {
@@ -92,8 +119,10 @@ pub fn forget(data: &[PathBuf], all: bool, admin: bool) -> String {
                 break;
             }
         }
-        if fs::symlink_metadata(dir).is_ok() {
-            left += &format!("Some of what Gazou kept couldn't be deleted. You can delete the folder {} yourself. ", dir.display());
+        // Something in it won't go (a folder WebView2 made while Gazou ran as administrator can't be
+        // deleted by a normal user): the rest still goes, and what stayed is named.
+        if let Some(stuck) = fs::symlink_metadata(dir).is_ok().then(|| clear(dir)).flatten() {
+            left += &format!("Everything else was removed, but {} couldn't be deleted. You can delete the folder {} yourself, as administrator if Windows refuses. ", stuck.display(), dir.display());
         } else if link {
             left += &format!("{} only led to another folder through a link. The link is gone, and what it led to is still there. ", dir.display());
         }
@@ -217,11 +246,29 @@ mod tests {
             assert_eq!(there(&other), OURS.len());
         }
 
-        // In use by another program, so it can't go. That is said.
+        // In use by another program, so it can't go. That is said, and all the rest goes.
         fill(&data);
-        let held = { use std::os::windows::fs::OpenOptionsExt; fs::File::options().read(true).share_mode(1).open(data.join(OURS[0])).unwrap() };
-        assert!(forget(&[data.clone()], true, false).contains("couldn't be deleted. You can"));
+        let held = { use std::os::windows::fs::OpenOptionsExt; fs::File::options().read(true).share_mode(1).open(data.join("thumbs/a.jpg")).unwrap() };
+        let left = forget(&[data.clone()], true, false);
+        assert!(left.contains("a.jpg couldn't be deleted. You can"), "{left}");
+        assert!(data.join("thumbs/a.jpg").exists() && !data.join("settings.json").exists() && there(&data) == 0);
         drop(held);
+
+        // A folder its user may not even look into (as WebView2 leaves one made while Gazou ran as
+        // administrator): the rest goes, a link next to it is removed and what it leads to stays.
+        fill(&data);
+        fill(&other);
+        let locked = data.join("EBWebView").join("Component").join("1.0");
+        fs::create_dir_all(&locked).unwrap();
+        fs::write(locked.join("x.dll"), "x").unwrap();
+        link(&data.join("EBWebView").join("elsewhere"), &other);
+        let icacls = |a: &[&str]| assert!(Command::new("icacls").arg(&locked).args(a).output().unwrap().status.success());
+        icacls(&["/deny", "*S-1-1-0:(RD,DE,DC)"]);
+        let left = forget(&[data.clone()], true, false);
+        icacls(&["/remove:d", "*S-1-1-0"]);
+        assert!(left.contains("1.0 couldn't be deleted") && left.contains("as administrator"), "{left}");
+        assert!(locked.join("x.dll").exists() && !data.join("settings.json").exists() && !data.join("thumbs").exists() && there(&data) == 0);
+        assert!(!data.join("EBWebView").join("elsewhere").exists() && there(&other) == OURS.len() && other.join("settings.json").exists());
         fs::remove_dir_all(&root).unwrap();
     }
 }
