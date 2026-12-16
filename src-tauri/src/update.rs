@@ -144,6 +144,60 @@ fn hold(path: &std::path::Path, directory: bool) -> std::io::Result<fs::File> {
     Ok(file)
 }
 
+/// Removes update folders left in `%TEMP%\gazou-update` that are over a day old: each update and each
+/// failed download leaves one. Only Gazou's own folders (named by their time, holding plain files) go,
+/// and never through a link: a linked root, folder or file leaves that part alone. A newer one may
+/// still be in use by a running setup, so it stays.
+pub fn clear_old_downloads() {
+    clear_old_downloads_in(&download_dir());
+}
+
+fn clear_old_downloads_in(root: &std::path::Path) {
+    let Ok(_root) = hold(root, true) else { return };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let Ok(entries) = fs::read_dir(root) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(stamp) = name.to_str().filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.parse::<u128>().ok()) else { continue };
+        if now.saturating_sub(stamp) < 24 * 3600 * 1_000_000_000 { continue; }
+        clear_download(&entry.path());
+    }
+}
+
+fn clear_download(dir: &std::path::Path) {
+    use std::os::windows::fs::MetadataExt;
+    let Ok(_dir) = hold(dir, true) else { return };
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    let mut files = Vec::new();
+    for entry in entries {
+        let Ok(entry) = entry else { return };
+        match fs::symlink_metadata(entry.path()) {
+            Ok(m) if m.is_file() && m.file_attributes() & 0x400 == 0 => files.push(entry.path()),
+            _ => return, // a folder or a link inside: not one of Gazou's
+        }
+    }
+    for f in files { let _ = fs::remove_file(f); }
+    drop(_dir);
+    let _ = fs::remove_dir(dir);
+}
+
+#[test]
+fn old_update_folders_are_cleared() {
+    let root = std::env::temp_dir().join(format!("gazou-update-test-{}", std::process::id()));
+    let old = root.join("1000"); // 1970: long over a day
+    let new = root.join(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos().to_string());
+    let other = root.join("not-gazou");
+    for d in [&old, &new, &other] { fs::create_dir_all(d).unwrap(); fs::write(d.join("Gazou-Setup-9.9.9.exe"), b"MZ").unwrap(); }
+    let nested = root.join("2000");
+    fs::create_dir_all(nested.join("sub")).unwrap();
+    clear_old_downloads_in(&root);
+    let (gone, kept, nested_kept) = (!old.exists(), new.exists() && other.exists(), nested.join("sub").exists());
+    let _ = fs::remove_dir_all(&root);
+    assert!(gone, "an old update folder goes");
+    assert!(kept, "a new one and a stranger stay");
+    assert!(nested_kept, "a folder with a folder inside isn't Gazou's");
+}
+
 fn is_download(path: &std::path::Path, root: &std::path::Path) -> bool {
     let Some(dir) = path.parent() else { return false };
     dir.parent() == Some(root)

@@ -1050,6 +1050,7 @@ fn two_windows_picking_the_same_name_keep_both_pictures() {
     assert!(move_new(&a, &b).is_err());
     assert_eq!(fs::read(a).unwrap(), b"first");
     assert_eq!(fs::read(b).unwrap(), b"second");
+    let _ = fs::remove_dir_all(&dir); // kept only when the test fails, to look at
 }
 
 fn move_error(e: std::io::Error, path: &Path) -> String {
@@ -1343,6 +1344,7 @@ pub fn run() {
             let app = app.handle().clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(20)); // the photo comes first
+                update::clear_old_downloads();
                 for (sub, most, days) in [("converted", 1 << 30, 60), ("thumbs", 300 << 20, 180)] {
                     if let Ok(dir) = cache_dir(&app, sub) {
                         tidy(&dir, most, days);

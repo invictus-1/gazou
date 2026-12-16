@@ -460,6 +460,7 @@ mod tests {
             });
             assert_eq!(read_or_begin(&file).unwrap().get(&key), Rating { flag: 1, stars: 5 });
             if code != 5 { assert!(read(&file.with_extension("tmp")).unwrap().is_none()); }
+            let _ = fs::remove_dir_all(&dir); // kept only when the test fails, to look at
         }
     }
 
