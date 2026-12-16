@@ -11,11 +11,17 @@ const NOTES: &str = "Problem notes";
 
 /// Every folder on the way to `file` is a real one, not a link to somewhere else.
 pub fn no_links(file: &Path) -> bool {
-    use std::os::windows::fs::MetadataExt;
     file.is_absolute() && file.ancestors().skip(1).all(|d| match fs::symlink_metadata(d) {
-        Ok(m) => m.is_dir() && m.file_attributes() & 0x400 == 0,
+        Ok(m) => real_folder(&m),
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     })
+}
+
+/// A folder that isn't a link. Only symbolic links and junctions lead somewhere else: Windows counts
+/// those as links, and no longer as folders. Other marks a folder can carry, such as OneDrive's
+/// Files On-Demand on a Desktop, leave it a real folder.
+pub fn real_folder(m: &fs::Metadata) -> bool {
+    m.is_dir() && !m.file_type().is_symlink()
 }
 
 #[test]

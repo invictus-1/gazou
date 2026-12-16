@@ -250,10 +250,24 @@ fn make_link(exe: &Path, at: &Path) -> Result<(), String> {
     let staging = at.with_extension(format!("{}.partial", std::process::id()));
     fs::create_dir(&staging).map_err(err("Couldn't prepare a shortcut"))?;
     let part = staging.join("Gazou.lnk");
-    link.create_lnk(&part).map_err(|e| format!("Couldn't create a shortcut: {e:?}"))?;
-    fs::rename(part, at).map_err(err("Couldn't replace a shortcut"))?;
-    let _ = fs::remove_dir(staging);
-    Ok(())
+    let made = link.create_lnk(&part).map_err(|e| format!("Couldn't create a shortcut: {e:?}"))
+        .and_then(|()| fs::rename(&part, at).map_err(err("Couldn't replace a shortcut")));
+    // Done or not, the staging folder goes (on the Desktop it would show).
+    if made.is_err() { let _ = fs::remove_file(&part); }
+    let _ = fs::remove_dir(&staging);
+    made
+}
+
+#[test]
+fn a_failed_shortcut_leaves_no_partial_folder() {
+    let dir = std::env::temp_dir().join(format!("gazou-setup-link-test-{}", std::process::id()));
+    let at = dir.join("Gazou.lnk");
+    fs::create_dir_all(&at).unwrap(); // a folder in the shortcut's place: the last step fails
+    let failed = make_link(&std::env::current_exe().unwrap(), &at).is_err();
+    let left: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+    let _ = fs::remove_dir_all(&dir);
+    assert!(failed);
+    assert_eq!(left, ["Gazou.lnk"], "only what was there before");
 }
 
 fn register(dir: &Path, exe: &Path) -> std::io::Result<()> {
@@ -493,9 +507,8 @@ fn main() {
 /// Check before closing the app, changing registration or removing any shortcuts.
 /// A missing leaf is normal. An unreadable or redirected ancestor is not.
 fn removal_root(root: &std::path::Path) -> bool {
-    use std::os::windows::fs::MetadataExt;
     removal_chain(root, |p| match std::fs::symlink_metadata(p) {
-        Ok(m) => m.is_dir() && m.file_attributes() & 0x400 == 0,
+        Ok(m) => forget::real_folder(&m),
         Err(e) => e.kind() == std::io::ErrorKind::NotFound,
     })
 }
