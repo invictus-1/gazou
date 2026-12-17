@@ -741,12 +741,15 @@ export default function App() {
     const stem = (pasted && paths.pictures ? `${paths.pictures}\\${baseName(current.path)}` : current.path).replace(/\.[^.\\/]+$/, '');
     // Photos Gazou can't write back (HEIC, RAW, AVIF) become JPEGs; the rest PNG.
     const def = pasted ? `${stem}.png` : saveableExt(e) ? `${stem}-edited.${e}` : `${stem}-edited.${canEdit(current.path) ? 'jpg' : 'png'}`;
-    const to = await saveDialog({ defaultPath: def, filters: [
-      { name: 'JPEG', extensions: ['jpg', 'jpeg'] }, { name: 'PNG', extensions: ['png'] }, { name: 'WebP', extensions: ['webp'] },
-      { name: 'BMP', extensions: ['bmp'] }, { name: 'TIFF', extensions: ['tif', 'tiff'] }] });
+    let to: string | null;
+    try {
+      to = await saveDialog({ defaultPath: def, filters: [
+        { name: 'JPEG', extensions: ['jpg', 'jpeg'] }, { name: 'PNG', extensions: ['png'] }, { name: 'WebP', extensions: ['webp'] },
+        { name: 'BMP', extensions: ['bmp'] }, { name: 'TIFF', extensions: ['tif', 'tiff'] }] });
+    } catch (err) { say(`Nothing was saved: the Save dialog didn't open. ${errText(err)}`, 'danger'); return false; }
     if (!to) return false;
     return doSave(to);
-  }, [current, doSave, paths]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [current, doSave, paths, say]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** A picture vanished while it was being edited: offer to save the edited picture as a copy. The offer
    * (and the picture in memory) lasts a minute, or until another message takes its place. */
@@ -757,9 +760,12 @@ export default function App() {
   });
   const saveCopy = async (gone: string, el: HTMLImageElement, e: Edits) => {
     const x = ext(gone);
-    const to = await saveDialog({ defaultPath: `${gone.replace(/\.[^.\\/]+$/, '')}-edited.${saveableExt(x) ? x : 'jpg'}`, filters: [
-      { name: 'JPEG', extensions: ['jpg', 'jpeg'] }, { name: 'PNG', extensions: ['png'] }, { name: 'WebP', extensions: ['webp'] },
-      { name: 'BMP', extensions: ['bmp'] }, { name: 'TIFF', extensions: ['tif', 'tiff'] }] }).catch(() => null);
+    let to: string | null;
+    try {
+      to = await saveDialog({ defaultPath: `${gone.replace(/\.[^.\\/]+$/, '')}-edited.${saveableExt(x) ? x : 'jpg'}`, filters: [
+        { name: 'JPEG', extensions: ['jpg', 'jpeg'] }, { name: 'PNG', extensions: ['png'] }, { name: 'WebP', extensions: ['webp'] },
+        { name: 'BMP', extensions: ['bmp'] }, { name: 'TIFF', extensions: ['tif', 'tiff'] }] });
+    } catch (err) { offerCopy(gone, el, e, `Nothing was saved: the Save dialog didn't open. ${errText(err).replace(/\.?$/, '.')} Your changes to ${baseName(gone)} are still kept for a minute.`); return; }
     if (!to) { offerCopy(gone, el, e); return; }
     const toExt = ext(to);
     if (!saveableExt(toExt)) { offerCopy(gone, el, e, `Can't save as .${toExt}. Choose JPEG, PNG, WebP, BMP or TIFF.`); return; }

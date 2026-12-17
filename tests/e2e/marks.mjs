@@ -198,8 +198,9 @@ try {
     const copy = path.join(tmp, '02-rescued.png');
     await a.ev("[...document.querySelectorAll('.app-toast button')].find((b) => b.textContent === 'Save a copy')?.click(); 1");
     execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(path.dirname(fileURLToPath(import.meta.url)), 'save-dialog.ps1'), String(a.child.pid), copy], { stdio: 'ignore', timeout: 30000 });
-    await until(() => fs.existsSync(copy), 8000); await wait(500);
-    check('Save a copy writes the edited picture where it was asked to', fs.existsSync(copy) && fs.readFileSync(copy).subarray(1, 4).toString() === 'PNG' && /Saved 02-rescued.png/.test(await a.toast()) && bytes('03-photo.jpg') === was[3], await a.toast());
+    const said = []; // every message, also one that is gone again
+    await until(async () => { const t = await a.toast(); if (t && t !== said.at(-1)) said.push(t); return fs.existsSync(copy); }, 8000); await wait(500);
+    check('Save a copy writes the edited picture where it was asked to', fs.existsSync(copy) && fs.readFileSync(copy).subarray(1, 4).toString() === 'PNG' && /Saved 02-rescued.png/.test(await a.toast()) && bytes('03-photo.jpg') === was[3], `said: ${said.join(' | ')}; there: ${fs.readdirSync(tmp)} / ${fs.readdirSync(photos)}`);
   }
   fs.renameSync(path.join(tmp, '02-photo.jpg'), path.join(photos, '02-photo.jpg'));
   await a.close();
