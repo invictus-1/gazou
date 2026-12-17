@@ -121,14 +121,22 @@ try {
   check('the other window saves on', (await others) === '' && Array.from({ length: 60 }, (_, i) => saved()[`made-up-stays-${i}.jpg`]?.stars).every(Boolean));
   check('nothing was damaged', aside() === 'ratings.damaged-1.json,ratings.damaged-2.json', aside());
 
+  // Depending on the moment, the ended window left its half-written file. It's kept, and is in nobody's way.
+  const half = path.join(data, 'ratings.tmp');
+  if (!fs.existsSync(half)) fs.writeFileSync(half, '{"folders":{"c:');
+  const left = fs.readFileSync(half, 'utf8');
+
   // ---- closing right after a star ----
   await b.star(2);
   check('closing waits for the last star', (await b.close()) === 0 && saved()['01-photo.jpg'].stars === 2, JSON.stringify(saved()['01-photo.jpg']));
 
+  check('a half-written file stays as it was, and nothing else is left over', fs.readFileSync(half, 'utf8') === left && fs.readdirSync(data).filter((f) => f.endsWith('.tmp')).join() === 'ratings.tmp', fs.readdirSync(data));
+  fs.rmSync(half);
+
   // ---- it can't be saved ----
   a = await start('a');
   const before = fs.readFileSync(file, 'utf8');
-  fs.mkdirSync(path.join(data, 'ratings.tmp'));
+  fs.mkdirSync(half);
   await a.star(5);
   check('a star that could not be saved is told', /Couldn't save your picks and stars/.test(await until(async () => /save/.test(await a.toast()) && a.toast(), 12000)), await a.toast());
   check('and not shown as if it were', (await until(async () => (await a.stars()) === 2)) === true, await a.stars());
@@ -143,7 +151,7 @@ try {
   await a.star(5);
   check('unreadable: it says that the star was not saved', /Couldn't save your picks and stars, because/.test(await until(async () => /because/.test(await a.toast()) && a.toast(), 12000)), await a.toast());
   check('unreadable: the star does not stay on screen', (await until(async () => (await a.stars()) === 2, 12000)) === true, await a.stars());
-  fs.rmdirSync(file); fs.renameSync(file + '.away', file); fs.rmdirSync(path.join(data, 'ratings.tmp'));
+  fs.rmdirSync(file); fs.renameSync(file + '.away', file); fs.rmdirSync(half);
   await a.star(4); await until(() => saved()['01-photo.jpg']?.stars === 4);
   check('after that it saves again', saved()['01-photo.jpg']?.stars === 4, JSON.stringify(saved()['01-photo.jpg']));
 
