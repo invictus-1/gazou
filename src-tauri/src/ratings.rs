@@ -104,11 +104,25 @@ fn locked(file: &Path) -> io::Result<(File, MutexGuard<'static, ()>)> {
     if let Some(d) = file.parent() {
         fs::create_dir_all(d)?;
     }
+    Ok((turn(file)?, ours))
+}
+
+/// Whoever wants the lock first takes the place at the front, waits there, and then gives that place up. Without it, a
+/// window that saves one change after the other always found the lock free again at once, and another one could
+/// miss it for the whole ten seconds, so its star was lost.
+fn turn(file: &Path) -> io::Result<File> {
     let mut how = File::options();
     how.write(true).create(true).truncate(false);
     #[cfg(windows)]
-    std::os::windows::fs::OpenOptionsExt::share_mode(&mut how, 0);
-    Ok((waiting(FOR_A_WINDOW, || how.open(file.with_extension("lock")))?, ours))
+    let _front = {
+        use std::os::windows::fs::OpenOptionsExt;
+        how.share_mode(0);
+        // Gone again as soon as it's let go of: it may write (GENERIC_WRITE) and delete (DELETE), and goes with its handle.
+        let mut front = how.clone();
+        front.access_mode(0x4001_0000).custom_flags(0x0400_0000);
+        waiting(FOR_A_WINDOW, || front.open(file.with_extension("next")))?
+    };
+    waiting(FOR_A_WINDOW, || how.open(file.with_extension("lock")))
 }
 
 fn unread(e: io::Error) -> String {
@@ -462,6 +476,36 @@ mod tests {
             if code != 5 { assert!(read(&file.with_extension("tmp")).unwrap().is_none()); }
             let _ = fs::remove_dir_all(&dir); // kept only when the test fails, to look at
         }
+    }
+
+    /// Counts turns, not time, so it says the same on a busy PC.
+    #[test]
+    fn a_window_that_saves_and_saves_lets_others_in() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+        let d = folder("turns");
+        let f = d.join("ratings.json");
+        let (turns, done) = (AtomicUsize::new(0), AtomicBool::new(false));
+        let mut most = 0;
+        std::thread::scope(|s| {
+            s.spawn(|| while !done.load(SeqCst) {
+                let _lock = turn(&f).unwrap();
+                turns.fetch_add(1, SeqCst);
+                std::thread::sleep(Duration::from_millis(5));
+            });
+            for _ in 0..20 {
+                // The other window has it, or had it just now.
+                let before = turns.load(SeqCst);
+                while turns.load(SeqCst) == before { std::thread::yield_now(); }
+                let got = turn(&f);
+                most = most.max(turns.load(SeqCst) - before);
+                if got.is_err() { most = usize::MAX; break; }
+            }
+            done.store(true, SeqCst);
+        });
+        // The one that was waited for, one that was at the front already, and one between counting and asking.
+        assert!(most <= 4, "{most} turns of the other window while this one waited");
+        assert_eq!(names(&d), ["ratings.lock"], "the place at the front leaves nothing behind");
+        fs::remove_dir_all(&d).unwrap();
     }
 
     /// Not a test of its own: the other programs of the next test.
