@@ -64,12 +64,18 @@ unsafe fn paint(hwnd: windows_sys::Win32::Foundation::HWND) {
 
 /// Tauri goes back to Windows' light or dark bar on every settings change (a new wallpaper is
 /// one), and only tells us when light or dark itself changed. So this paints it again each time.
+/// Also keeps Alt from opening the window's hidden menu.
 #[cfg(windows)]
 unsafe extern "system" fn keep(hwnd: windows_sys::Win32::Foundation::HWND, msg: u32, w: usize, l: isize, _: usize, _: usize) -> isize {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{WM_ENDSESSION, WM_SETTINGCHANGE};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SC_KEYMENU, WM_ENDSESSION, WM_SETTINGCHANGE, WM_SYSCOMMAND};
     // Windows signs out or shuts down, and ends Gazou without its usual way out.
     if msg == WM_ENDSESSION && w != 0 {
         crate::trouble::finish();
+    }
+    // Alt or F10 alone would open a menu nobody sees: the page then waits for it, and the next key is lost.
+    // Alt+Space, which has the space with it, still opens the one to move the window with.
+    if msg == WM_SYSCOMMAND && w & 0xFFF0 == SC_KEYMENU as usize && l == 0 {
+        return 0;
     }
     let done = windows_sys::Win32::UI::Shell::DefSubclassProc(hwnd, msg, w, l);
     if msg == WM_SETTINGCHANGE {

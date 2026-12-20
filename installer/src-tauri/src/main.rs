@@ -10,6 +10,7 @@
 //! managers such as winget. The exit code is 0 on success.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod alt;
 mod forget;
 mod webview2;
 
@@ -476,7 +477,7 @@ fn main() {
             let config = app.config().app.windows.first().cloned().expect("window config");
             // Keep the setup's WebView data out of the user's profile and out of the install folder.
             let data = std::env::temp_dir().join("gazou-setup-webview");
-            WebviewWindowBuilder::from_config(app.handle(), &config)?
+            let window = WebviewWindowBuilder::from_config(app.handle(), &config)?
                 .title(match mode {
                     Mode::Install => "Gazou Setup",
                     Mode::Update => "Updating Gazou",
@@ -484,6 +485,7 @@ fn main() {
                 })
                 .data_directory(data)
                 .build()?;
+            alt::opens_no_menu(&window);
             // Safety net: show the window even if the page never asks to be shown.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
