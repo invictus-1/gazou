@@ -28,6 +28,7 @@ import {
 type ToastState = { id: number; text: string; tone: 'success' | 'neutral' | 'danger'; icon?: Parameters<typeof Icon>[0]['name']; undo?: () => void; action?: { label: string; run: () => void }; ms?: number; rescue?: boolean };
 type DialogState =
   | { kind: 'unsaved'; path: string; then: () => void }
+  | { kind: 'lossy'; path: string; lost: string[]; then?: () => void }
   | { kind: 'delete'; path: string; noBin?: boolean }
   | { kind: 'shortcuts' }
   | { kind: 'updates' }
@@ -39,6 +40,12 @@ type DialogState =
 type Ratio = 'free' | 'original' | '1:1' | '4:3' | '16:9';
 /** Which images ← and → go through. */
 type Filter = 'all' | 'picks' | 'rejects' | 'unflagged' | 'rated' | 'stars3' | 'stars5';
+
+const LOSSES: Record<string, string> = {
+  video: 'the short video in it', picture: 'a second picture inside it (often for HDR)',
+  info: 'some of its written information', depth: 'its finest colours (more than 8 bits, or made for printing)',
+};
+const listed = (parts: string[]) => parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 
 const OPEN_EXTENSIONS = ['jpg', 'jpeg', 'jfif', 'png', 'gif', 'webp', 'avif', 'bmp', 'ico', 'svg', 'tif', 'tiff', 'heic', 'heif', ...RAW];
 const ZOOM_STEP = 1.25;
@@ -161,7 +168,7 @@ export default function App() {
   const [dialog, setDialog] = useState<DialogState | null>(null);
   // A folder refresh can move to a neighbour while the question is open.
   useEffect(() => {
-    if (dialog?.kind === 'unsaved' && dialog.path !== current?.path) setDialog(null);
+    if ((dialog?.kind === 'unsaved' || dialog?.kind === 'lossy') && dialog.path !== current?.path) setDialog(null);
   }, [dialog, current?.path]);
   // Damaged files with picks and stars, until someone has closed the dialog that says so.
   const [damaged, setDamaged] = useState<Damaged[]>([]);
@@ -744,8 +751,11 @@ export default function App() {
     resetEdits();
     setAllFiles((fs) => fs.map((f) => (f.path === u.path ? { ...f, modified: u.modified } : f)));
   }, [editing, resetEdits]);
-  /** True if everything is saved. False also if more was edited while it saved. */
-  const doSave = useCallback(async (target?: string): Promise<boolean> => {
+  // Pictures whose file may lose something when it's saved over. Asked once for each.
+  const agreed = useRef(new Set<string>());
+  /** True if everything is saved. False also if more was edited while it saved, or if there's a question first,
+   * which goes on with `then`. */
+  const doSave = useCallback(async (target?: string, then?: () => void): Promise<boolean> => {
     const o = original.current;
     if (!current || !o) return false;
     // The image on screen is from before the rotation: saving it would undo that.
@@ -758,15 +768,22 @@ export default function App() {
     if (saveRun.current) { say('Still saving. Try again in a moment.', 'neutral', 'info'); return false; }
     const run = async () => {
       try {
+        const over = to.toLowerCase() === current.path.toLowerCase();
+        const { lost, lossless } = over ? await api.wouldLose(current) : { lost: [], lossless: false };
+        if (lost.length && !agreed.current.has(current.path)) {
+          if (pathRef.current === current.path) setDialog({ kind: 'lossy', path: current.path, lost, then });
+          else say(`${current.name} wasn't saved`, 'danger');
+          return false;
+        }
         const edits = savedEdits();
-        const bytes = await encode(o.el, edits, toExt);
-        const saved = newVersion(to, await api.saveImage(to, bytes, current));
+        const bytes = await encode(o.el, edits, lossless ? 'png' : toExt);
+        const saved = newVersion(to, await api.saveImage(to, bytes, current, 'all', lost.length > 0));
         changes.current++;
         // The next Ctrl+Z is meant for what was just saved, not for an older turn or delete of another picture.
         lastUndo.current = null;
         const here = pathRef.current === current.path;
         const all = here && JSON.stringify(savedRef.current()) === JSON.stringify(edits);
-        if (!target || to.toLowerCase() === current.path.toLowerCase()) {
+        if (over) {
           unseen.current = here && !all ? { path: current.path, modified: saved.modified } : null;
           setAllFiles((fs) => fs.map((f) => (f.path === current.path ? { ...f, modified: here && !all ? f.modified : saved.modified, size: saved.size, stamp: saved.stamp } : f)));
           if (all) resetEdits();
@@ -1548,10 +1565,25 @@ export default function App() {
           <Button onClick={() => { const t = dialog.then; setDialog(null); resetEdits(); t(); }}>Discard</Button>
           <Button variant="primary" autoFocus onClick={async () => {
             const t = dialog.then; setDialog(null);
-            const ok = current && (!saveableExt(ext(current.path)) || isPasted(current.path)) ? await saveAs() : await doSave();
+            const ok = current && (!saveableExt(ext(current.path)) || isPasted(current.path)) ? await saveAs() : await doSave(undefined, t);
             if (ok) t();
           }}>Save</Button>
         </>}>Your edits will be lost if you don't save them.</Dialog>
+      )}
+      {dialog?.kind === 'lossy' && dialog.path === current?.path && (
+        <Dialog title={`Save over ${baseName(dialog.path)}?`} onCancel={() => setDialog(null)} actions={<>
+          <Button variant="ghost" onClick={() => setDialog(null)}>Cancel</Button>
+          <span className="gz-spacer" />
+          <Button onClick={async () => {
+            const { path, then } = dialog; setDialog(null);
+            agreed.current.add(path);
+            if (await doSave()) then?.();
+          }}>Save over it</Button>
+          <Button variant="primary" autoFocus onClick={async () => {
+            const { then } = dialog; setDialog(null);
+            if (await saveAs()) then?.();
+          }}>Save a copy…</Button>
+        </>}>{`This would lose ${listed(dialog.lost.map((l) => LOSSES[l]))}. A copy leaves the original as it is.`}</Dialog>
       )}
       {dialog?.kind === 'delete' && (
         <Dialog title={`Delete ${baseName(dialog.path)} permanently?`} onCancel={() => setDialog(null)} actions={<>

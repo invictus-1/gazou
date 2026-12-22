@@ -80,7 +80,7 @@ fn fits(icc: &[u8], img: &DynamicImage) -> bool {
 }
 
 /// A PNG's chunks: kind and where its data is. Stops at the first one that doesn't fit the file.
-fn chunks(png: &[u8]) -> impl Iterator<Item = ([u8; 4], std::ops::Range<usize>)> + '_ {
+pub fn chunks(png: &[u8]) -> impl Iterator<Item = ([u8; 4], std::ops::Range<usize>)> + '_ {
     let mut at = 8;
     std::iter::from_fn(move || {
         let head = png.get(at..at + 8)?;
@@ -96,18 +96,26 @@ fn chunks(png: &[u8]) -> impl Iterator<Item = ([u8; 4], std::ops::Range<usize>)>
 /// resolution and text.
 pub fn keep_png_info(old: &[u8], new: Vec<u8>, sideways: bool) -> Vec<u8> {
     const KEEP: &[&[u8; 4]] = &[b"cICP", b"iCCP", b"sRGB", b"gAMA", b"cHRM", b"mDCV", b"cLLI", b"pHYs", b"eXIf", b"tIME", b"tEXt", b"zTXt", b"iTXt"];
-    let Some((_, head)) = chunks(&new).next() else { return new };
-    let at = head.end + 4; // right after IHDR
-    let mut extra = Vec::new();
-    for (kind, range) in chunks(old).filter(|(k, _)| KEEP.contains(&k)) {
+    let kept = chunks(old).filter(|(k, _)| KEEP.contains(&k)).filter_map(|(kind, range)| {
         let mut data = old[range].to_vec();
         if &kind == b"pHYs" && sideways && data.len() == 9 {
             data[..8].rotate_left(4);
         }
         // The pixels are upright now.
         if &kind == b"eXIf" && crate::metadata::upright(&mut data).is_none() {
-            continue;
+            return None;
         }
+        Some((kind, data))
+    });
+    with_chunks(new, kept)
+}
+
+/// A PNG with these chunks added, right after its first one.
+pub fn with_chunks(new: Vec<u8>, more: impl Iterator<Item = ([u8; 4], Vec<u8>)>) -> Vec<u8> {
+    let Some((_, head)) = chunks(&new).next() else { return new };
+    let at = head.end + 4; // right after IHDR
+    let mut extra = Vec::new();
+    for (kind, data) in more {
         extra.extend_from_slice(&(data.len() as u32).to_be_bytes());
         let from = extra.len();
         extra.extend_from_slice(&kind);

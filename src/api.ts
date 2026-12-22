@@ -55,9 +55,11 @@ export const api = {
   thumbnail: (path: string) => invoke<string>('thumbnail', { path }),
   viewable: (path: string) => invoke<string>('viewable', { path }),
   rotateFile: (path: string, turns: number) => invoke<Saved>('rotate_file', { path, turns }),
-  /** `source`: the file the edit started from, whose photo information a saved JPEG keeps (`keep`). */
-  saveImage: (path: string, bytes: Uint8Array, source?: Entry, keep: Keep = 'all') => invoke<Saved>('save_image', bytes, {
-    headers: { path: encodeURIComponent(path), ...(source ? { source: encodeURIComponent(source.path), stamp: source.stamp } : {}), meta: keep },
+  /** What saving over this file would lose, and whether it keeps its pixels exactly (then send a PNG). */
+  wouldLose: (f: Entry) => invoke<{ lost: string[]; lossless: boolean }>('would_lose', { path: f.path, stamp: f.stamp }),
+  /** `agreed`: losing part of the file was asked about. `source`: the file the edit started from, whose photo information a saved JPEG keeps (`keep`). */
+  saveImage: (path: string, bytes: Uint8Array, source?: Entry, keep: Keep = 'all', agreed = false) => invoke<Saved>('save_image', bytes, {
+    headers: { path: encodeURIComponent(path), ...(source ? { source: encodeURIComponent(source.path), stamp: source.stamp } : {}), ...(agreed ? { agreed: 'yes' } : {}), meta: keep },
   }),
   copyPng: (bytes: Uint8Array) => invoke<void>('copy_png', bytes),
   pasteClipboard: () => invoke<string | null>('paste_clipboard'),

@@ -233,6 +233,13 @@ pub fn jpeg_exif(file: &[u8]) -> Option<&[u8]> {
     None
 }
 
+/// Photo information for a picture that was edited, as `carry` puts it into a JPEG. None if it can't be read.
+pub fn for_new_picture(exif: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+    let mut tiff = exif.to_vec();
+    adjust(&mut tiff, Keep::All, width, height)?;
+    Some(tiff)
+}
+
 /// `encoded` (a JPEG from the editor) with the photo information from `exif` (a TIFF block),
 /// adjusted as described above. Returns `encoded` unchanged when there's nothing to carry.
 pub fn carry(exif: Option<&[u8]>, encoded: Vec<u8>, keep: Keep, width: u32, height: u32) -> Vec<u8> {

@@ -335,3 +335,35 @@ test('a held arrow waits for each picture, a pressed one does not', async () => 
   await g.key('ArrowRight');
   assert.equal(g.shown, '4.jpg');
 });
+
+test('saving over a picture asks once what would be lost', async () => {
+  await open({ on: { would_lose: () => ({ lost: ['video', 'info'], lossless: false }) } });
+  const saves = () => g.calls.filter(([c]) => c === 'save_image');
+  await g.slide('Brightness', 20);
+  await g.key('s', { ctrl: true }); await wait(20);
+  assert.equal(g.dialog, "Save over 1.jpg? This would lose the short video in it and some of its written information. A copy leaves the original as it is.");
+  assert.equal(saves().length, 0);
+  await g.click('Cancel');
+  assert.equal(g.edits.adj.b, 20);
+  await g.key('s', { ctrl: true }); await wait(20);
+  g.saveTo = at('copy.jpg');
+  await g.click('Save a copy…'); await wait(20);
+  assert.equal(decodeURIComponent(saves()[0][2].headers.path), at('copy.jpg'));
+  assert.equal(saves()[0][2].headers.agreed, undefined);
+
+  await g.key('ArrowLeft'); await wait(20);
+  const name = g.shown;
+  await g.slide('Brightness', 20);
+  await g.key('ArrowRight');
+  await g.click('Save'); await wait(20);
+  assert.match(g.dialog, /^Save over/);
+  await g.click('Save over it'); await wait(20);
+  assert.equal(saves().length, 2);
+  assert.equal(saves()[1][2].headers.agreed, 'yes');
+  assert.notEqual(g.shown, name); // on to where → was going
+  await g.key('ArrowLeft'); await wait(20);
+  await g.slide('Brightness', 30);
+  await g.key('s', { ctrl: true }); await wait(20);
+  assert.equal(g.dialog, '');
+  assert.equal(saves().length, 3);
+});

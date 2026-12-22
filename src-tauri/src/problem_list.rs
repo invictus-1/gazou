@@ -11,7 +11,7 @@ pub const APP: &str = "Gazou";
 /// the folders in `SOURCES`. Some are named after a kind of picture: what runs there goes through
 /// `trouble::inside`, so they never get into an entry.
 pub const FILES: &[&str] = &[
-    "defaults.rs", "dragout.rs", "folderhost.rs", "lib.rs", "main.rs", "metadata.rs", "orient.rs", "pixels.rs", "problem_list.rs",
+    "defaults.rs", "dragout.rs", "folderhost.rs", "kept.rs", "lib.rs", "main.rs", "metadata.rs", "orient.rs", "pixels.rs", "problem_list.rs",
     "problem_share.rs", "problems.rs", "problems_test.rs", "ratings.rs", "rawpreview.rs", "shellorder.rs", "titlebar.rs", "trouble.rs",
     "update.rs", "wic.rs", "winstate.rs",
 ];

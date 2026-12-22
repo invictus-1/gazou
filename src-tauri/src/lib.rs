@@ -15,6 +15,7 @@ use tauri::{ipc::Request, AppHandle, Manager};
 mod defaults;
 mod dragout;
 mod folderhost;
+mod kept;
 mod metadata;
 mod pixels;
 mod problem_list;
@@ -864,6 +865,7 @@ fn turn_file(path: &str, turns: i32) -> Result<Saved, String> {
             }
             let Picture { img, icc, exif, room: _room } = pixels::decode(&bytes, pixels::OPENED).map_err(unworkable)?;
             let img = rotate_pixels(img, turns);
+            let (w, h) = (img.width(), img.height());
             let mut out = Vec::new();
             match ext.as_str() {
                 "png" => {
@@ -873,11 +875,11 @@ fn turn_file(path: &str, turns: i32) -> Result<Saved, String> {
                 "webp" => {
                     let exif = exif.and_then(|mut e| metadata::upright(&mut e).map(|_| e));
                     pixels::encode(&img, WebPEncoder::new_lossless(&mut out), icc, exif).map_err(unworkable)?;
-                    out
+                    kept::keep(&ext, &bytes, out, w, h)
                 }
                 _ => {
                     img.write_to(&mut Cursor::new(&mut out), ImageFormat::Bmp).map_err(|e| unworkable(e.to_string()))?;
-                    out
+                    kept::keep(&ext, &bytes, out, w, h)
                 }
             }
         }
@@ -918,6 +920,39 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+#[derive(Serialize)]
+struct Loss {
+    lost: Vec<&'static str>,
+    /// The page sends a PNG then, so that this stays exact too.
+    lossless: bool,
+}
+
+/// What saving an edited picture over this file would lose (see `kept`). The page asks before it does that.
+#[tauri::command]
+async fn would_lose(path: String, stamp: String) -> Result<Loss, String> {
+    slow(move || {
+        let p = Path::new(&path);
+        if !still_original(p, &stamp) {
+            return Err(CHANGED.into());
+        }
+        let (ext, old) = (ext_of(p), read_image(p)?);
+        may_replace(&ext, &old)?;
+        Ok(Loss { lost: kept::lost(&ext, &old), lossless: ext == "webp" && kept::webp_lossless(&old) })
+    })
+    .await
+}
+
+const CHANGED: &str = "The picture changed or moved. Use Save as to keep your edits.";
+
+fn may_replace(ext: &str, old: &[u8]) -> Result<(), String> {
+    as_named(ext, old)?;
+    // Saving over an animation or a TIFF with pages would keep only the one picture.
+    match pixels::holds_more(ext, old) {
+        true => Err("This file holds more than one picture, and saving would keep only this one. Use Save as instead.".into()),
+        false => Ok(()),
+    }
+}
+
 /// Saves encoded bytes from the editor (the canvas does the encoding, so what you see is what is saved).
 /// Formats the canvas can't encode (BMP, TIFF, ICO) arrive as PNG and are converted here.
 #[tauri::command]
@@ -928,12 +963,13 @@ async fn save_image(request: Request<'_>) -> Result<Saved, String> {
     let source = header("source").map(PathBuf::from);
     let expected = header("stamp").unwrap_or_default();
     let keep = metadata::Keep::parse(&header("meta").unwrap_or_default());
+    let agreed = header("agreed").is_some();
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("Expected image bytes".into()) };
     let data = data.clone();
-    slow(move || save_to(&path, source, &expected, keep, data)).await
+    slow(move || save_to(&path, source, &expected, keep, agreed, data)).await
 }
 
-fn save_to(path: &Path, source: Option<PathBuf>, expected: &str, keep: metadata::Keep, data: Vec<u8>) -> Result<Saved, String> {
+fn save_to(path: &Path, source: Option<PathBuf>, expected: &str, keep: metadata::Keep, agreed: bool, data: Vec<u8>) -> Result<Saved, String> {
     let ext = ext_of(path);
     if !SAVEABLE.contains(&ext.as_str()) {
         return Err("Gazou can't save that file type.".into());
@@ -941,17 +977,22 @@ fn save_to(path: &Path, source: Option<PathBuf>, expected: &str, keep: metadata:
     let replacing = source.as_deref().is_some_and(|s| same_place(s, path));
     let source = source.filter(|s| still_original(s, expected));
     if replacing && source.is_none() {
-        return Err("The picture changed or moved. Use Save as to keep your edits.".into());
+        return Err(CHANGED.into());
     }
-    if replacing {
+    let old = if replacing {
         let old = read_image(path)?;
-        as_named(&ext, &old)?;
-        // Saving over an animation or a TIFF with pages would keep only the one picture.
-        if pixels::holds_more(&ext, &old) {
-            return Err("This file holds more than one picture, and saving would keep only this one. Use Save as instead.".into());
+        may_replace(&ext, &old)?;
+        // The page has asked before this.
+        if !agreed && !kept::lost(&ext, &old).is_empty() {
+            return Err("Saving over this file would lose part of what is in it. Use Save as instead.".into());
         }
-    }
-    let bytes = match ext.as_str() {
+        Some(old)
+    } else {
+        None
+    };
+    let size = |b: &[u8]| image::ImageReader::new(Cursor::new(b)).with_guessed_format().ok()?.into_dimensions().ok();
+    let made = size(&data);
+    let mut bytes = match ext.as_str() {
         "bmp" | "dib" | "tif" | "tiff" | "ico" => {
             let Picture { img, room: _room, .. } = pixels::decode(&data, pixels::OPENED).map_err(unworkable)?;
             let img = if ext == "ico" && img.width().max(img.height()) > 256 { img.thumbnail(256, 256) } else { img };
@@ -966,8 +1007,20 @@ fn save_to(path: &Path, source: Option<PathBuf>, expected: &str, keep: metadata:
             }
             None => data,
         },
+        "webp" if image::guess_format(&data).ok() == Some(ImageFormat::Png) => {
+            let Picture { img, room: _room, .. } = pixels::decode(&data, pixels::OPENED).map_err(unworkable)?;
+            let mut out = Vec::new();
+            pixels::encode(&img, WebPEncoder::new_lossless(&mut out), None, None).map_err(unworkable)?;
+            out
+        }
         _ => data,
     };
+    if let (Some(old), Some((w, h)), metadata::Keep::All) = (old, made, keep) {
+        bytes = kept::keep(&ext, &old, bytes, w, h);
+        if size(&bytes) != made {
+            return Err(unworkable("The picture couldn't be put together, so the file wasn't changed. Use Save as instead.".into()));
+        }
+    }
     write_checked(path, &bytes, replacing, replacing.then_some(expected))?;
     saved(path, false)
 }
@@ -1410,6 +1463,7 @@ pub fn run() {
             thumbnail,
             viewable,
             rotate_file,
+            would_lose,
             save_image,
             delete_to_trash,
             restore_from_trash,
@@ -1504,7 +1558,39 @@ mod tests {
     /// Saves `new` over the picture at `f`, as the page does.
     fn save_over(f: &Path, new: Vec<u8>) -> Result<Saved, String> {
         let stamp = stamp(&fs::metadata(f).unwrap());
-        save_to(f, Some(f.to_path_buf()), &stamp, metadata::Keep::All, new)
+        save_to(f, Some(f.to_path_buf()), &stamp, metadata::Keep::All, false, new)
+    }
+
+    #[test]
+    fn saving_over_a_picture_loses_nothing_unasked() {
+        let d = folder("loses-nothing");
+        let f = d.join("a.png");
+        let with = |kind: &[u8; 4], data: &[u8]| pixels::with_chunks(png_of(4, 2), [(*kind, data.to_vec())].into_iter());
+        fs::write(&f, with(b"tEXt", b"parameters\0a fox")).unwrap();
+        save_over(&f, png_of(3, 2)).unwrap();
+        assert_eq!(fs::read(&f).unwrap(), pixels::with_chunks(png_of(3, 2), [(*b"tEXt", b"parameters\0a fox".to_vec())].into_iter()));
+
+        let old = with(b"caBX", b"where it comes from");
+        fs::write(&f, &old).unwrap();
+        assert!(save_over(&f, png_of(3, 2)).is_err());
+        assert_eq!(fs::read(&f).unwrap(), old);
+        let stamp = stamp(&fs::metadata(&f).unwrap());
+        save_to(&f, Some(f.clone()), &stamp, metadata::Keep::All, true, png_of(3, 2)).unwrap();
+        assert_eq!(fs::read(&f).unwrap(), png_of(3, 2));
+
+        // A WebP that keeps its pixels exactly still does.
+        let f = d.join("b.webp");
+        let mut webp = Vec::new();
+        let img = DynamicImage::ImageRgb8(image::RgbImage::from_fn(9, 7, |x, y| image::Rgb([x as u8 * 20, y as u8 * 30, 77])));
+        pixels::encode(&img, WebPEncoder::new_lossless(&mut webp), None, None).unwrap();
+        fs::write(&f, webp).unwrap();
+        let mut png = Vec::new();
+        pixels::encode(&img, PngEncoder::new(&mut png), None, None).unwrap();
+        save_over(&f, png).unwrap();
+        let now = fs::read(&f).unwrap();
+        assert!(kept::webp_lossless(&now));
+        assert_eq!(pixels::decode(&now, pixels::OPENED).unwrap().img.into_rgb8(), img.into_rgb8());
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
