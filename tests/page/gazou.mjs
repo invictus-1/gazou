@@ -120,7 +120,7 @@ export async function start({ names = ['1.jpg', '2.jpg', '3.jpg'], dir = DIR, pr
   const text = (e) => (e == null || typeof e === 'boolean' ? '' : typeof e !== 'object' ? String(e) : Array.isArray(e) ? e.map(text).join('') : text(e.props?.children));
   const is = (name) => (e) => e.type === name || e.type?.name === name;
   const page = {
-    files, write, calls, plain, said, title: '', saveTo: null, open: null,
+    files, write, calls, plain, said, title: '', saveTo: null, open: null, unpacking: 1,
     stamp: (p) => facts(p).stamp,
     find: (name) => all().find(is(name)),
     findAll: (name) => all().filter(is(name)),
@@ -141,7 +141,7 @@ export async function start({ names = ['1.jpg', '2.jpg', '3.jpg'], dir = DIR, pr
       await wait(5);
     },
     async key(k, how = {}) {
-      const e = { key: k, code: '', target: {}, ctrlKey: !!how.ctrl, shiftKey: !!how.shift, preventDefault() {}, stopPropagation() {} };
+      const e = { key: k, code: '', target: {}, ctrlKey: !!how.ctrl, shiftKey: !!how.shift, repeat: !!how.repeat, preventDefault() {}, stopPropagation() {} };
       for (const f of keys) f(e);
       await wait(5);
     },
@@ -166,7 +166,7 @@ export async function start({ names = ['1.jpg', '2.jpg', '3.jpg'], dir = DIR, pr
     const el = new Image();
     el.src = s.src;
     // Unpacking a picture takes a moment.
-    setTimeout(() => { if (!app.ended && page.find('Stage')?.props.src === s.src) page.find('Stage').props.onShown({ src: s.src, w: 200, h: 100, el }); }, 1);
+    setTimeout(() => { if (!app.ended && page.find('Stage')?.props.src === s.src) page.find('Stage').props.onShown({ src: s.src, w: 200, h: 100, el }); }, page.unpacking);
   };
   app.after();
   await wait(30);

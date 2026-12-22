@@ -1244,6 +1244,8 @@ export default function App() {
       step(history.current.redo, history.current.undo);
     } else if (ctrl && digit != null) { if (culling) setStars(Number(digit)); else cullingOff(); }
     else if (ctrl) used = false;
+    // Held down: one after the other, as they appear. The ones passed by would only be in the way of the last.
+    else if (e.repeat && !settled && !compare && ['ArrowRight', 'ArrowLeft', 'PageDown', 'PageUp'].includes(k)) { /* wait */ }
     else if (k === 'ArrowRight' || k === 'PageDown') { if (slideshow) slideStep.current(1); else goTo(index + 1); }
     else if (k === 'ArrowLeft' || k === 'PageUp') { if (slideshow) slideStep.current(-1); else goTo(index - 1); }
     else if (['p', 'x', 'u'].includes(lk) && !shift && !culling) cullingOff();

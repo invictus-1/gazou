@@ -323,3 +323,15 @@ test('of two names that differ only in case, the one opened stays', async () => 
   await open({ names: ['A.jpg', 'a.jpg', 'b.jpg'], launch: 1, early: true });
   assert.equal(g.shown, 'a.jpg');
 });
+
+test('a held arrow waits for each picture, a pressed one does not', async () => {
+  await open({ names: ['1.jpg', '2.jpg', '3.jpg', '4.jpg', '5.jpg'] });
+  g.unpacking = 60;
+  await g.key('ArrowRight');
+  for (let i = 0; i < 4; i++) await g.key('ArrowRight', { repeat: true });
+  assert.equal(g.shown, '2.jpg');
+  await wait(80); await g.key('ArrowRight', { repeat: true });
+  assert.equal(g.shown, '3.jpg');
+  await g.key('ArrowRight');
+  assert.equal(g.shown, '4.jpg');
+});
