@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { save as saveDialog } from '@tauri-apps/plugin-dialog';
-import { Keep, formatBytes } from './api';
+import { Keep, formatBytes, inDir } from './api';
 import { editedSize, encode, Edits } from './edit';
 import { Prefs } from './prefs';
 import { Button, Dialog, SegmentedControl, Slider } from './ui';
@@ -45,7 +45,7 @@ export function ExportDialog(p: {
     const name = p.path.split(/[\\/]/).pop()!.replace(/\.[^.]+$/, '');
     const suffix = k < 1 ? `-${size.w}px` : '-export';
     const to = await saveDialog({
-      defaultPath: `${p.defaultDir}\\${name}${suffix}.${format}`,
+      defaultPath: inDir(p.defaultDir, `${name}${suffix}.${format}`),
       filters: [{ name: { jpg: 'JPEG', png: 'PNG', webp: 'WebP' }[format], extensions: [format] }],
     });
     if (!to) return;

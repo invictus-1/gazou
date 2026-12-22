@@ -8,7 +8,9 @@ export type Saved = { size: number; modified: number; lossless: boolean; stamp: 
 
 export const ext = (p: string) => (p.match(/\.([^.\\/]+)$/)?.[1] ?? '').toLowerCase();
 export const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
-export const dirName = (p: string) => p.replace(/[\\/][^\\/]*$/, '');
+/** The folder a file is in. A drive itself keeps its \: "E:" alone isn't a folder. */
+export const dirName = (p: string) => p.replace(/[\\/][^\\/]*$/, '').replace(/^[a-z]:$/i, '$&\\');
+export const inDir = (dir: string, name: string) => `${dir.replace(/[\\/]+$/, '')}\\${name}`;
 
 export const RAW = ['cr2', 'cr3', 'nef', 'arw', 'dng', 'orf', 'rw2', 'raf'];
 /** Formats the webview can't draw: Gazou converts them once (TIFF, HEIC, camera RAW). */

@@ -253,3 +253,14 @@ test('a picture opened while the first one still loads is shown', async () => {
   assert.equal(g.shown, 'b.jpg');
   assert.equal(g.toast, '');
 });
+
+test('a pick from a drive itself moves back with Undo', async () => {
+  const { dirName } = await load('/src/api.ts');
+  assert.deepEqual(['E:\\a.jpg', 'E:/a.jpg', 'E:\\b\\a.jpg', '\\\\nas\\pics\\a.jpg'].map(dirName), ['E:\\', 'E:\\', 'E:\\b', '\\\\nas\\pics']);
+  await open({ dir: 'E:', prefs: { culling: true, pickAction: 'move' } });
+  const moves = () => g.calls.filter(([c]) => c === 'move_to_folder').map(([, a]) => a.folder);
+  await g.key('p'); await wait(10);
+  assert.deepEqual(moves(), ['E:\\Picks']);
+  await g.undoToast();
+  assert.deepEqual(moves(), ['E:\\Picks', 'E:\\']);
+});

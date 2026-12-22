@@ -3,7 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog';
 import {
-  api, baseName, serveFolder, canEdit, canRotateOnDisk, Damaged, dirName, Entry, errText, ext, fileUrl, Folder, formatBytes, formatDate, Info,
+  api, baseName, serveFolder, canEdit, canRotateOnDisk, Damaged, dirName, Entry, errText, ext, fileUrl, Folder, formatBytes, formatDate, inDir, Info,
   Keep, needsConvert, RAW, Rating, Sort, viewUrl,
 } from './api';
 import { Adjust, Edits, encode, hasGeometry, isDirty, NO_EDITS, Rect, reframe, renderGeometry, rotateRect, saveableExt, turned } from './edit';
@@ -951,7 +951,7 @@ export default function App() {
     if (next && advance && prefs.advanceOnFlag && !slideshow && !compare) guard(() => moveTo(next.path));
   };
   /** Where Pick or Reject moves an image: the chosen folder, or "Picks" / "Rejects" next to the image. */
-  const flagFolder = (f: Entry, flag: 1 | 2) => (flag === 1 ? prefs.pickFolder : prefs.rejectFolder) || dirName(f.path) + '\\' + (flag === 1 ? 'Picks' : 'Rejects');
+  const flagFolder = (f: Entry, flag: 1 | 2) => (flag === 1 ? prefs.pickFolder : prefs.rejectFolder) || inDir(dirName(f.path), flag === 1 ? 'Picks' : 'Rejects');
   /** Pick or Reject that moves the image into a folder, keeping its rating there. Undo moves it back. */
   const flagAndMove = async (f: Entry, flag: 1 | 2) => {
     await flushRotation.current();
