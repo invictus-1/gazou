@@ -867,10 +867,14 @@ export default function App() {
     if (!gone.length) return;
     changes.current++;
     const left = new Set(gone.map(([p]) => p));
-    const stay = files.find((f) => !left.has(f.path) && f.path === curPath) ?? files.find((f) => !left.has(f.path));
     setAllFiles((fs) => fs.filter((f) => !left.has(f.path)));
-    if (stay) setCurPath(stay.path);
-    resetEdits(); setFilter('all');
+    // Edits of a picture that stays, stay too.
+    if (left.has(shownRef.current.curPath)) {
+      const stay = files.find((f) => !left.has(f.path));
+      if (stay) setCurPath(stay.path);
+      resetEdits();
+    }
+    setFilter('all');
     const failed = list.length - gone.length;
     say(`Moved ${gone.length} rejected image${gone.length === 1 ? '' : 's'} to the Recycle Bin${failed ? ` (${failed} couldn't be moved)` : ''}`, 'neutral', 'trash', async () => {
       for (const [p, before] of gone) { try { await restore(p, before); } catch { /* already restored */ } }
@@ -1092,7 +1096,10 @@ export default function App() {
       { icon: 'blank', label: 'Reverse order', checked: prefs.sortDesc, disabled: prefs.sortBy === 'windows', run: () => setPrefs({ ...prefs, sortDesc: !prefs.sortDesc }) },
       '-',
       { icon: 'pick', label: 'Pick and reject', checked: culling, run: () => setPrefs({ ...prefs, culling: !culling }) },
-      ...(culling ? [{ icon: 'trash', label: `Move rejects to Recycle Bin… (${rejects.length})`, danger: true, disabled: !rejects.length, run: () => setDialog({ kind: 'rejects', paths: rejects.map((f) => f.path) }) }] as MenuItem[] : []),
+      ...(culling ? [{ icon: 'trash', label: `Move rejects to Recycle Bin… (${rejects.length})`, danger: true, disabled: !rejects.length, run: () => {
+        const ask = () => setDialog({ kind: 'rejects', paths: rejects.map((f) => f.path) });
+        if (r.flag === 2) guard(ask); else ask();
+      } }] as MenuItem[] : []),
     ];
   };
   const moreItems = (): MenuItem[] => [
