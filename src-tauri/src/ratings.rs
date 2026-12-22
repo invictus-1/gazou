@@ -187,6 +187,7 @@ fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 /// Writes the whole file beside the old one and only then puts it in its place. If Gazou or the PC stops on
 /// the way, or the disk is full, the old one is still there. Call it with the lock.
 fn save(file: &Path, store: &Store) -> io::Result<()> {
+    clear_unfinished(file);
     publish(file, store, |part, bytes| {
         let mut f = patiently(|| File::create_new(part))?;
         // From here the file is this write's own: a failed one leaves no folder names behind.
@@ -197,6 +198,20 @@ fn save(file: &Path, store: &Store) -> io::Result<()> {
         }
         done
     })
+}
+
+/// Removes what writes that never finished left behind, a day later. They hold names of folders.
+fn clear_unfinished(file: &Path) {
+    let ours = |n: &str| {
+        let middle = n.strip_prefix("ratings.").and_then(|n| n.strip_suffix("tmp"));
+        middle == Some("") || middle.and_then(|m| m.strip_suffix('.')?.split_once('-')).is_some_and(|(a, b)| [a, b].iter().all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+    };
+    for e in file.parent().and_then(|d| fs::read_dir(d).ok()).into_iter().flatten().flatten() {
+        let old = || e.metadata().ok().filter(|m| m.is_file()).and_then(|m| m.modified().ok()?.elapsed().ok()).is_some_and(|a| a > Duration::from_secs(86_400));
+        if e.file_name().to_str().is_some_and(ours) && old() {
+            let _ = fs::remove_file(e.path());
+        }
+    }
 }
 
 // Never truncate a previous, interrupted write or a link at the temporary name.
@@ -414,6 +429,20 @@ mod tests {
             std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(400)); drop(held) });
             star(&f, "a.jpg", 4).unwrap();
         }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn what_never_finished_goes_after_a_day() {
+        let d = folder("unfinished");
+        let f = d.join("ratings.json");
+        let (ours, others) = (["ratings.tmp", "ratings.12-345.tmp"], ["ratings.damaged-1.json", "ratings.x-1.tmp", "notes.tmp"]);
+        for (n, days) in ours.iter().chain(&others).map(|n| (*n, 2)).chain([("ratings.7-8.tmp", 0)]) {
+            fs::write(d.join(n), "{\"fold").unwrap();
+            File::options().write(true).open(d.join(n)).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(86_400 * days)).unwrap();
+        }
+        star(&f, "a.jpg", 1).unwrap();
+        assert!(ours.iter().all(|n| !d.join(n).exists()) && others.iter().chain(&["ratings.7-8.tmp"]).all(|n| d.join(n).exists()));
         fs::remove_dir_all(&d).unwrap();
     }
 

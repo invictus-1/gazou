@@ -244,7 +244,9 @@ fn record(problem: Problem, detail: Detail) {
     };
     let today = (SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) / 86_400) as i64;
     let recent = |when: &str| day(when).is_some_and(|d| (today - d).abs() < quiet_days(problem));
-    let same = |p: &Shown| p.code == problem as u16 && p.detail == number && p.spot == spot && p.version == env!("CARGO_PKG_VERSION") && recent(&p.when);
+    // One another window handed over has the place where it was taken in, so there the place says nothing.
+    let handed = |spot: &str| spot.starts_with("problem_share.rs ");
+    let same = |p: &Shown| p.code == problem as u16 && p.detail == number && (p.spot == spot || handed(&p.spot) || handed(&spot)) && p.version == env!("CARGO_PKG_VERSION") && recent(&p.when);
     if !problems::list().iter().any(same) {
         problems::note(problem, detail);
     }
@@ -474,8 +476,8 @@ mod tests {
 
         let mut seen: Vec<(u16, u32)> = list().iter().map(|e| (e.code, e.times)).collect();
         seen.sort();
-        // 11 twice: here, and in the other one.
-        assert_eq!(seen, [(2, 1), (3, 2), (11, 1), (11, 1), (20, 1), (22, 1), (23, 1)]);
+        // 11 here and in the other one: told once.
+        assert_eq!(seen, [(2, 1), (3, 2), (11, 1), (20, 1), (22, 1), (23, 1)]);
         let saved = list().into_iter().find(|e| e.code == Problem::Save as u16).unwrap();
         assert!(saved.detail.ends_with(" 112") && saved.spot.starts_with("problem_share.rs "), "{}", saved.spot);
         let mut left: Vec<_> = fs::read_dir(&desk).unwrap().map(|e| e.unwrap().file_name()).collect();
