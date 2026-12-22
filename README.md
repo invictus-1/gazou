@@ -205,6 +205,7 @@ Updates are signed with the suite's minisign key, which stays on the maintainer'
 
 - `src-tauri/src/lib.rs`: folder listing, thumbnails, rotation, saving, Recycle Bin, clipboard, Explorer and wallpaper commands
 - `src-tauri/src/pixels.rs`: opens pictures within a memory limit, and keeps colour profiles and text when writing them back
+- `src-tauri/src/kept.rs`: what a picture's file holds beside its pixels: what saving over it keeps, and what the page asks about first
 - `src-tauri/src/orient.rs`: lossless JPEG and TIFF rotation through the Orientation tag (with tests: `cargo test` in `src-tauri`)
 - `src-tauri/src/folderhost.rs`: serves local drives to the webview directly, and keeps the webview on Gazou's own pages
 - `src-tauri/src/winstate.rs`: remembers the window's size, place, maximized and fullscreen state
@@ -220,7 +221,7 @@ Updates are signed with the suite's minisign key, which stays on the maintainer'
 - `src/Stage.tsx`: fit, zoom and pan; `src/Crop.tsx`: crop box; `src/Filmstrip.tsx`: thumbnails
 - `src/edit.ts`: the edit maths, shared by the on-screen preview and the saved file; `src/marks.ts`: markup shapes, drawn on screen and into the saved file
 - `src/Markup.tsx`, `src/Compare.tsx`, `src/Export.tsx`, `src/Histogram.tsx`: markup, compare, export and histogram
-- `tests/e2e/`, `tests/fixtures/`: end-to-end tests; `winget/`: Windows Package Manager manifests
+- `tests/page/`: tests of the page without a window (`npm test`); `tests/e2e/`, `tests/fixtures/`: end-to-end tests; `winget/`: Windows Package Manager manifests
 - `src/ui/`: the design system's components in TypeScript
 - `installer/src-tauri/src/main.rs`: Gazou Setup (copy, file-type registration, shortcuts, uninstall); `forget.rs`: what the uninstaller does with Gazou's own data; `installer/ui/`: its animated screens
 - `docs/screenshots/`: the pictures in this README, taken from the real app with generated sample landscapes
