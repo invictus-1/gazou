@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "node --test --test-force-exit tests/page/app.test.mjs",
+    "test": "node --max-old-space-size=1024 --test --test-force-exit tests/page/app.test.mjs",
     "tauri": "tauri",
     "setup": "tauri build --no-bundle -- --locked && cd installer && node ../node_modules/@tauri-apps/cli/tauri.js build --no-bundle -- --locked && copy /Y ..\\src-tauri\\target\\release\\gazou-setup.exe \"..\\Gazou Setup.exe\"",
     "release": "node scripts/release.mjs"

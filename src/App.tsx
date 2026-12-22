@@ -751,6 +751,13 @@ export default function App() {
     resetEdits();
     setAllFiles((fs) => fs.map((f) => (f.path === u.path ? { ...f, modified: u.modified } : f)));
   }, [editing, resetEdits]);
+  // Another photo put in this one's place can have the same size and times, but not the same number.
+  const number = useRef({ path: '', stamp: '', id: '' });
+  useEffect(() => {
+    if (!current) return;
+    const { path, stamp } = current;
+    api.fileId(path).then((id) => { if (pathRef.current === path) number.current = { path, stamp, id }; }).catch(() => {});
+  }, [current?.path, current?.stamp]); // eslint-disable-line react-hooks/exhaustive-deps
   // Pictures whose file may lose something when it's saved over. Asked once for each.
   const agreed = useRef(new Set<string>());
   /** True if everything is saved. False also if more was edited while it saved, or if there's a question first,
@@ -769,7 +776,9 @@ export default function App() {
     const run = async () => {
       try {
         const over = to.toLowerCase() === current.path.toLowerCase();
-        const { lost, lossless } = over ? await api.wouldLose(current) : { lost: [], lossless: false };
+        const { path: at, stamp, id } = number.current;
+        const from = id && at === current.path && stamp === current.stamp ? { ...current, stamp: `${stamp} ${id}` } : current;
+        const { lost, lossless } = over ? await api.wouldLose(from) : { lost: [], lossless: false };
         if (lost.length && !agreed.current.has(current.path)) {
           if (pathRef.current === current.path) setDialog({ kind: 'lossy', path: current.path, lost, then });
           else say(`${current.name} wasn't saved`, 'danger');
@@ -777,7 +786,7 @@ export default function App() {
         }
         const edits = savedEdits();
         const bytes = await encode(o.el, edits, lossless ? 'png' : toExt);
-        const saved = newVersion(to, await api.saveImage(to, bytes, current, 'all', lost.length > 0));
+        const saved = newVersion(to, await api.saveImage(to, bytes, from, 'all', lost.length > 0));
         changes.current++;
         // The next Ctrl+Z is meant for what was just saved, not for an older turn or delete of another picture.
         lastUndo.current = null;

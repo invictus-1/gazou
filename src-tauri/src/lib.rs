@@ -139,8 +139,43 @@ fn stamp(meta: &fs::Metadata) -> String {
     format!("{}-{}-{}", meta.len(), ticks(meta.created()).unwrap_or_default(), ticks(meta.modified()).unwrap_or_default())
 }
 
+/// `expected`: the stamp, and after a space the file's own number, if the page knows it.
 fn still_original(path: &Path, expected: &str) -> bool {
-    !expected.is_empty() && fs::metadata(path).is_ok_and(|m| m.is_file() && stamp(&m) == expected)
+    let (expected, id) = expected.split_once(' ').unwrap_or((expected, ""));
+    !expected.is_empty() && fs::metadata(path).is_ok_and(|m| m.is_file() && stamp(&m) == expected) && (id.is_empty() || number_of(path).is_none_or(|n| n == id))
+}
+
+/// The number Windows gives a file for as long as it exists: another one under the same name has another, even with
+/// the same size and times. None on drives that don't keep one, and over the network.
+#[cfg(windows)]
+fn number_of(path: &Path) -> Option<String> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, GetVolumeInformationByHandleW, BY_HANDLE_FILE_INFORMATION};
+    const KEEPS_NUMBERS: u32 = 0x0100_0000; // FILE_SUPPORTS_OPEN_BY_FILE_ID
+    if fs::canonicalize(path).ok()?.to_string_lossy().starts_with(r"\\?\UNC\") {
+        return None;
+    }
+    // Without reading it, so a file that is only online isn't downloaded.
+    let file = fs::File::options().access_mode(0).open(path).ok()?;
+    let (handle, mut flags) = (file.as_raw_handle(), 0);
+    unsafe {
+        let mut info: BY_HANDLE_FILE_INFORMATION = std::mem::zeroed();
+        let (none, no_text) = (std::ptr::null_mut(), std::ptr::null_mut());
+        if GetVolumeInformationByHandleW(handle, no_text, 0, none, none, &mut flags, no_text, 0) == 0 || flags & KEEPS_NUMBERS == 0 || GetFileInformationByHandle(handle, &mut info) == 0 {
+            return None;
+        }
+        Some(format!("{:x}-{:x}-{:x}", info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow))
+    }
+}
+#[cfg(not(windows))]
+fn number_of(_path: &Path) -> Option<String> {
+    None
+}
+
+/// Asked for the picture on screen only: one more look at every file would slow large folders down.
+#[tauri::command]
+async fn file_id(path: String) -> Result<String, String> {
+    slow(move || Ok(number_of(Path::new(&path)).unwrap_or_default())).await
 }
 
 #[test]
@@ -520,8 +555,12 @@ fn gps_text(ex: &exif::Exif) -> Option<String> {
     Some(format!("{lat:.5}, {lon:.5}"))
 }
 
+fn cache_home(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path().app_cache_dir().map_err(|e| e.to_string())
+}
+
 fn cache_dir(app: &AppHandle, sub: &str) -> Result<PathBuf, String> {
-    let d = app.path().app_cache_dir().map_err(|e| e.to_string())?.join(sub);
+    let d = cache_home(app)?.join(sub);
     fs::create_dir_all(&d).map_err(cache_failed)?;
     Ok(d)
 }
@@ -622,7 +661,7 @@ async fn thumbnail(app: AppHandle, path: String) -> Result<String, String> {
         if matches!(ext.as_str(), "svg" | "avif") {
             return Ok(path);
         }
-        let out = cache_dir(&app, "thumbs")?.join(format!("{}.jpg", cache_key(&path, &meta, "t2")));
+        let out = cache_dir(&app, "thumbs")?.join(thumb_name(&path, &meta));
         if out.exists() {
             used(&out, DAY * 30);
             return Ok(out.to_string_lossy().into_owned());
@@ -696,7 +735,40 @@ async fn viewable(app: AppHandle, path: String) -> Result<String, String> {
 
 /// Where the copy of `path` the webview can draw is kept.
 fn converted(app: &AppHandle, path: &Path, meta: &fs::Metadata, kind: &str) -> Result<PathBuf, String> {
-    Ok(cache_dir(app, "converted")?.join(format!("{}.{kind}", cache_key(&path.to_string_lossy(), meta, "v4"))))
+    Ok(cache_dir(app, "converted")?.join(converted_name(&path.to_string_lossy(), meta, kind)))
+}
+
+fn thumb_name(path: &str, meta: &fs::Metadata) -> String {
+    format!("{}.jpg", cache_key(path, meta, "t2"))
+}
+fn converted_name(path: &str, meta: &fs::Metadata, kind: &str) -> String {
+    format!("{}.{kind}", cache_key(path, meta, "v4"))
+}
+
+/// Removes the copies of this picture that Gazou made to show it.
+fn forget_copies(cache: &Path, path: &str, meta: &fs::Metadata) {
+    let _ = fs::remove_file(cache.join("thumbs").join(thumb_name(path, meta)));
+    for kind in ["png", "jpg"] {
+        let _ = fs::remove_file(cache.join("converted").join(converted_name(path, meta, kind)));
+    }
+}
+
+/// After a change: where times are kept coarsely (FAT32: 2 s), the changed file can look like the one before it,
+/// and would be shown with that one's copies.
+fn changed(cache: &Path, path: &Path) {
+    if let Ok(meta) = fs::metadata(path) {
+        forget_copies(cache, &path.to_string_lossy(), &meta);
+    }
+}
+
+/// Deletes a picture with `gone`, and the copies of it too.
+fn deleting(cache: &Path, path: &str, gone: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let meta = fs::metadata(path);
+    gone()?;
+    if let Ok(meta) = meta {
+        forget_copies(cache, path, &meta);
+    }
+    Ok(())
 }
 
 fn viewable_path(app: &AppHandle, path: &Path) -> Result<PathBuf, String> {
@@ -956,8 +1028,13 @@ fn saved(path: &Path, lossless: bool) -> Result<Saved, String> {
 /// JPEG and TIFF: only the orientation tag changes, so nothing in the file is lost. PNG/BMP/WebP:
 /// pixels are rotated and re-encoded losslessly. GIF/SVG/AVIF/ICO: refused.
 #[tauri::command]
-async fn rotate_file(path: String, turns: i32) -> Result<Saved, String> {
-    slow(move || turn_file(&path, turns)).await
+async fn rotate_file(app: AppHandle, path: String, turns: i32) -> Result<Saved, String> {
+    slow(move || {
+        let done = turn_file(&path, turns)?;
+        changed(&cache_home(&app)?, Path::new(&path));
+        Ok(done)
+    })
+    .await
 }
 
 fn turn_file(path: &str, turns: i32) -> Result<Saved, String> {
@@ -1077,7 +1154,7 @@ fn may_replace(ext: &str, old: &[u8]) -> Result<(), String> {
 /// Saves encoded bytes from the editor (the canvas does the encoding, so what you see is what is saved).
 /// Formats the canvas can't encode (BMP, TIFF, ICO) arrive as PNG and are converted here.
 #[tauri::command]
-async fn save_image(request: Request<'_>) -> Result<Saved, String> {
+async fn save_image(app: AppHandle, request: Request<'_>) -> Result<Saved, String> {
     let path = header_path(&request)?;
     let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(percent_decode);
     // The file the edit started from, whose photo information (EXIF) the saved JPEG keeps.
@@ -1087,7 +1164,12 @@ async fn save_image(request: Request<'_>) -> Result<Saved, String> {
     let agreed = header("agreed").is_some();
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("Expected image bytes".into()) };
     let data = data.clone();
-    slow(move || save_to(&path, source, &expected, keep, agreed, data)).await
+    slow(move || {
+        let done = save_to(&path, source, &expected, keep, agreed, data)?;
+        changed(&cache_home(&app)?, &path);
+        Ok(done)
+    })
+    .await
 }
 
 fn save_to(path: &Path, source: Option<PathBuf>, expected: &str, keep: metadata::Keep, agreed: bool, data: Vec<u8>) -> Result<Saved, String> {
@@ -1182,9 +1264,10 @@ fn jpeg_size(b: &[u8]) -> Option<(u32, u32)> {
 
 /// "no-bin" when the drive has no Recycle Bin: nothing is deleted, and the page asks what to do.
 #[tauri::command]
-async fn delete_to_trash(path: String) -> Result<(), String> {
+async fn delete_to_trash(app: AppHandle, path: String) -> Result<(), String> {
     require_image(Path::new(&path))?;
-    alone(move || {
+    let cache = cache_home(&app)?;
+    alone(move || deleting(&cache, &path, || {
         trash::delete(&path).map_err(|e| {
             let why = e.to_string();
             match why.contains("Recycle Bin is not available") {
@@ -1194,7 +1277,7 @@ async fn delete_to_trash(path: String) -> Result<(), String> {
                 false => bin_failed(bin_number(&e), why),
             }
         })
-    })
+    }))
     .await
 }
 
@@ -1323,13 +1406,15 @@ fn restore(path: String) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
-fn delete_permanently(path: String) -> Result<(), String> {
+fn delete_permanently(app: AppHandle, path: String) -> Result<(), String> {
     require_image(Path::new(&path))?;
-    fs::remove_file(&path).map_err(|e| {
-        if e.kind() != std::io::ErrorKind::NotFound {
-            note(Problem::Delete, &e);
-        }
-        e.to_string()
+    deleting(&cache_home(&app)?, &path, || {
+        fs::remove_file(&path).map_err(|e| {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                note(Problem::Delete, &e);
+            }
+            e.to_string()
+        })
     })
 }
 
@@ -1557,6 +1642,9 @@ pub fn run() {
                         tidy(&dir, most, days);
                     }
                 }
+                if let Ok(dir) = pasted_dir(&app) {
+                    clean_pasted(&dir);
+                }
             });
             Ok(())
         })
@@ -1584,6 +1672,7 @@ pub fn run() {
             thumbnail,
             viewable,
             rotate_file,
+            file_id,
             would_lose,
             save_image,
             delete_to_trash,
@@ -1730,6 +1819,54 @@ mod tests {
         fs::write(&list, [0xFF, 0, 1]).unwrap();
         assert_eq!(names(), ["b.jpg", "a.jpg"]);
         let _ = (fs::remove_dir_all(&d), fs::remove_dir_all(&kept));
+    }
+
+    #[test]
+    fn copies_never_outlive_or_outdate_their_picture() {
+        let (d, cache) = (folder("copies"), folder("copies-kept"));
+        let f = d.join("scan.tif");
+        let path = f.to_string_lossy().into_owned();
+        let fill = || {
+            let meta = fs::metadata(&f).unwrap();
+            let all = [cache.join("thumbs").join(thumb_name(&path, &meta)), cache.join("converted").join(converted_name(&path, &meta, "png"))];
+            for c in &all {
+                fs::create_dir_all(c.parent().unwrap()).unwrap();
+                fs::write(c, b"copy").unwrap();
+            }
+            all
+        };
+        fs::write(&f, b"one").unwrap();
+        // Changed within the same two seconds, on a drive that can't tell.
+        let (time, copies) = (fs::metadata(&f).unwrap().modified().unwrap(), fill());
+        fs::write(&f, b"two").unwrap();
+        fs::File::options().write(true).open(&f).unwrap().set_modified(time).unwrap();
+        changed(&cache, &f);
+        assert!(copies.iter().all(|c| !c.exists()));
+        let copies = fill();
+        assert!(deleting(&cache, &path, || Err("no-bin".into())).is_err() && copies.iter().all(|c| c.exists()));
+        deleting(&cache, &path, || fs::remove_file(&f).map_err(|e| e.to_string())).unwrap();
+        assert!(copies.iter().all(|c| !c.exists()));
+        let _ = (fs::remove_dir_all(&d), fs::remove_dir_all(&cache));
+    }
+
+    #[test]
+    fn another_photo_with_the_same_size_and_times_is_noticed() {
+        let d = folder("same-times");
+        let (a, b) = (d.join("a.jpg"), d.join("b.jpg"));
+        fs::write(&a, b"one").unwrap();
+        let expected = format!("{} {}", stamp(&fs::metadata(&a).unwrap()), number_of(&a).unwrap());
+        assert!(still_original(&a, &expected));
+        fs::write(&b, b"two").unwrap();
+        let m = fs::metadata(&a).unwrap();
+        use std::os::windows::fs::FileTimesExt;
+        let times = fs::FileTimes::new().set_modified(m.modified().unwrap()).set_created(m.created().unwrap());
+        fs::File::options().write(true).open(&b).unwrap().set_times(times).unwrap();
+        fs::rename(&a, d.join("old.jpg")).unwrap();
+        fs::rename(&b, &a).unwrap();
+        fs::File::options().write(true).open(&a).unwrap().set_times(times).unwrap();
+        assert_eq!(Some(stamp(&fs::metadata(&a).unwrap()).as_str()), expected.split(' ').next());
+        assert!(!still_original(&a, &expected));
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

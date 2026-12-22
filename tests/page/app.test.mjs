@@ -55,7 +55,7 @@ test('a mark drawn while a save runs stays, and the next save has both', async (
   const stamp = g.stamp(at('1.jpg'));
   await g.key('s', { ctrl: true }); await wait(30);
   assert.equal(save.asked, 2);
-  assert.equal(g.calls.filter(([c]) => c === 'save_image').at(-1)[2].headers.stamp, stamp);
+  assert.equal(g.calls.filter(([c]) => c === 'save_image').at(-1)[2].headers.stamp, `${stamp} id ${at('1.jpg')}`);
   assert.equal(g.files.get(at('1.jpg')).holds.match(/image\/jpeg/g).length, 1);
   assert.equal(g.edits.marks.length, 0);
   assert.match(g.title, /^1\.jpg — /);
@@ -366,4 +366,18 @@ test('saving over a picture asks once what would be lost', async () => {
   await g.key('s', { ctrl: true }); await wait(20);
   assert.equal(g.dialog, '');
   assert.equal(saves().length, 3);
+});
+
+test('Save says which file it means, also after a save of its own', async () => {
+  let n = 0;
+  await open({ on: { file_id: () => `n${++n}` } });
+  const stamps = () => g.calls.filter(([c]) => c === 'save_image').map(([, , o]) => o.headers.stamp);
+  const first = g.stamp(at('1.jpg'));
+  await g.slide('Brightness', 20);
+  await g.key('s', { ctrl: true }); await wait(20);
+  assert.deepEqual(stamps(), [`${first} n1`]);
+  const second = g.stamp(at('1.jpg'));
+  await g.slide('Brightness', 30);
+  await g.key('s', { ctrl: true }); await wait(20);
+  assert.equal(stamps()[1], `${second} n2`);
 });

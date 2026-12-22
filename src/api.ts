@@ -55,6 +55,8 @@ export const api = {
   thumbnail: (path: string) => invoke<string>('thumbnail', { path }),
   viewable: (path: string) => invoke<string>('viewable', { path }),
   rotateFile: (path: string, turns: number) => invoke<Saved>('rotate_file', { path, turns }),
+  /** The number Windows gives this file, or nothing. Sent after the stamp when it's saved over. */
+  fileId: (path: string) => invoke<string>('file_id', { path }),
   /** What saving over this file would lose, and whether it keeps its pixels exactly (then send a PNG). */
   wouldLose: (f: Entry) => invoke<{ lost: string[]; lossless: boolean }>('would_lose', { path: f.path, stamp: f.stamp }),
   /** `agreed`: losing part of the file was asked about. `source`: the file the edit started from, whose photo information a saved JPEG keeps (`keep`). */
