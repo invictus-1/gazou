@@ -74,7 +74,7 @@ const dirKey = (d: string) => d.replace(/[\\/]+$/, '').toLowerCase();
 
 export default function App() {
   const [prefs, setPrefsState] = useState<Prefs>(loadPrefs);
-  const setPrefs = (u: Prefs | ((p: Prefs) => Prefs)) => setPrefsState((old) => { const n = typeof u === 'function' ? u(old) : u; savePrefs(n); return n; });
+  const setPrefs = (u: Prefs | ((p: Prefs) => Prefs)) => setPrefsState((old) => { const n = typeof u === 'function' ? u(old) : u; savePrefs(old, n); return n; });
   const sort: Sort = { by: prefs.sortBy, desc: prefs.sortDesc };
   const sortRef = useRef(sort);
   sortRef.current = sort;

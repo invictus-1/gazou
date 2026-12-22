@@ -264,3 +264,14 @@ test('a pick from a drive itself moves back with Undo', async () => {
   await g.undoToast();
   assert.deepEqual(moves(), ['E:\\Picks', 'E:\\']);
 });
+
+test('a second window changes only the setting it was asked to', async () => {
+  await open();
+  // Another window switches it off meanwhile.
+  kept.set('gazou.prefs', JSON.stringify({ ...JSON.parse(kept.get('gazou.prefs') ?? '{}'), autoSaveRotation: false }));
+  await g.key('m');
+  g.find('MarkupBar').props.onColor('#0a84ff'); await wait(5);
+  const now = JSON.parse(kept.get('gazou.prefs'));
+  assert.deepEqual([now.markColor, now.autoSaveRotation], ['#0a84ff', false]);
+  assert.equal(g.find('MarkupBar').props.color, '#0a84ff');
+});

@@ -44,4 +44,8 @@ const KEY = 'gazou.prefs';
 export function loadPrefs(): Prefs {
   try { return { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return DEFAULT_PREFS; }
 }
-export const savePrefs = (p: Prefs) => localStorage.setItem(KEY, JSON.stringify(p));
+/** Writes only what changed: another window may have changed something else meanwhile. */
+export function savePrefs(old: Prefs, now: Prefs) {
+  const changed = Object.entries(now).filter(([k, v]) => v !== old[k as keyof Prefs]);
+  localStorage.setItem(KEY, JSON.stringify({ ...loadPrefs(), ...Object.fromEntries(changed) }));
+}
