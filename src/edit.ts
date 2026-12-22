@@ -14,6 +14,17 @@ export const hasAdjust = (a: Adjust) => a.b !== 0 || a.c !== 0 || a.s !== 0 || a
 export const hasGeometry = (e: Edits, withCrop = true) => e.turns % 4 !== 0 || e.flipH || e.flipV || (withCrop && !!e.crop);
 export const isDirty = (e: Edits) => hasGeometry(e) || hasAdjust(e.adj) || e.marks.length > 0;
 
+const rotateRectCW = (r: Rect): Rect => ({ x: 1 - (r.y + r.h), y: r.x, w: r.h, h: r.w });
+export const rotateRect = (r: Rect, turns: number) => {
+  let out = r;
+  for (let i = 0; i < ((turns % 4) + 4) % 4; i++) out = rotateRectCW(out);
+  return out;
+};
+/** Turned to the right by quarter turns, as seen on screen. The picture is turned before it's flipped, so with one
+ * flip on it has to be turned the other way. */
+export const turned = (e: Edits, turns: number): Edits =>
+  ({ ...e, turns: e.turns + (e.flipH !== e.flipV ? -turns : turns), crop: e.crop && rotateRect(e.crop, turns) });
+
 /** Per-channel linear transfer after saturation: out = slope * in + intercept. */
 export function adjustParams(a: Adjust) {
   const sat = 1 + a.s / 100;

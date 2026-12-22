@@ -135,3 +135,33 @@ test('a folder that comes late asks before it drops what was drawn meanwhile', a
   await g.click('Discard');
   assert.equal(g.shown, '9.jpg');
 });
+
+// Two dots, red and blue, side by side, through the edits as they are now.
+const dots = async (w = 2, h = 1) => {
+  const { renderGeometry } = await load('/src/edit.ts');
+  const c = renderGeometry({ width: w, height: h, dots: { '0,0': 'red', '1,0': 'blue' } }, w, h, g.edits);
+  return Array.from({ length: c.height }, (_, y) => Array.from({ length: c.width }, (_, x) => c.dots[`${x},${y}`]).join(' ')).join(' / ');
+};
+test('Rotate right turns right, also in a mirrored picture', async () => {
+  await open();
+  await g.key('h');
+  assert.equal(await dots(), 'blue red');
+  await g.key('r');
+  assert.equal(await dots(), 'blue / red');
+  await g.key('R', { shift: true }); await g.key('R', { shift: true });
+  assert.equal(await dots(), 'red / blue');
+  // Both flips are half a turn: right is right again.
+  await g.click('Revert').catch(async () => { await g.key('e'); await g.click('Revert'); });
+  await g.key('h'); await g.key('v'); await g.key('r');
+  assert.equal(await dots(), 'blue / red');
+});
+
+test('a crop keeps its part of the picture through a flip and a turn', async () => {
+  await open();
+  await g.key('c');
+  g.frame.onChange({ x: 0, y: 0, w: 0.5, h: 1 }); await wait(5);
+  await g.key('Enter');
+  assert.equal(await dots(), 'red');
+  await g.key('h'); assert.equal(await dots(), 'red');
+  await g.key('r'); assert.equal(await dots(), 'red');
+});

@@ -6,7 +6,7 @@ import {
   api, baseName, serveFolder, canEdit, canRotateOnDisk, Damaged, dirName, Entry, errText, ext, fileUrl, Folder, formatBytes, formatDate, Info,
   Keep, needsConvert, RAW, Rating, Sort, viewUrl,
 } from './api';
-import { Adjust, Edits, encode, hasGeometry, isDirty, NO_EDITS, Rect, renderGeometry, saveableExt } from './edit';
+import { Adjust, Edits, encode, hasGeometry, isDirty, NO_EDITS, Rect, renderGeometry, rotateRect, saveableExt, turned } from './edit';
 import { geometryMatrix, Mark, Tool } from './marks';
 import { Stage, Shown, MIN_ZOOM, MAX_ZOOM } from './Stage';
 import { Filmstrip, releaseThumbs } from './Filmstrip';
@@ -71,14 +71,6 @@ const ls = {
 /** The damaged files with picks and stars that someone was already told about (ls 'toldDamaged'). */
 const damagedKey = (d: Damaged) => `${d.written} ${baseName(d.path)}`;
 const dirKey = (d: string) => d.replace(/[\\/]+$/, '').toLowerCase();
-
-const rotateRectCW = (r: Rect): Rect => ({ x: 1 - (r.y + r.h), y: r.x, w: r.h, h: r.w });
-const rotateRect = (r: Rect | null, turns: number) => {
-  if (!r) return r;
-  let out = r;
-  for (let i = 0; i < ((turns % 4) + 4) % 4; i++) out = rotateRectCW(out);
-  return out;
-};
 
 export default function App() {
   const [prefs, setPrefsState] = useState<Prefs>(loadPrefs);
@@ -524,7 +516,7 @@ export default function App() {
     const adopt = screenTurns();
     if (adopt) setVisualTurns(null);
     setEdits((prev) => {
-      const from = adopt ? { ...prev, turns: prev.turns + adopt } : prev;
+      const from = adopt ? turned(prev, adopt) : prev;
       const n = typeof next === 'function' ? next(from) : next;
       const h = history.current;
       const now = Date.now();
@@ -541,7 +533,7 @@ export default function App() {
   const savedEdits = (): Edits => {
     const e = cropMode ? { ...edits, crop: cropRect } : edits;
     const t = screenTurns();
-    return t ? { ...e, turns: e.turns + t } : e;
+    return t ? turned(e, t) : e;
   };
   const edited = dirty || cropMode || screenTurns() !== 0;
   const undo = () => {
@@ -626,8 +618,8 @@ export default function App() {
     const onDisk = canRotateOnDisk(p);
     // Part of the edits: while editing, or when rotations aren't saved straight away.
     if (canEdit(p) && (dirty || cropMode || markTool || (onDisk && !prefs.autoSaveRotation))) {
-      applyEdit((e) => ({ ...e, turns: e.turns + d, crop: rotateRect(e.crop, d === 1 ? 1 : 3) }));
-      if (cropMode) setCropRect((r) => rotateRect(r, d === 1 ? 1 : 3)!);
+      applyEdit((e) => turned(e, d));
+      if (cropMode) setCropRect((r) => rotateRect(r, d));
       return;
     }
     if (!onDisk) say(`Rotation isn't saved for ${ext(p).toUpperCase()} files.${canEdit(p) ? ' Save as… keeps a rotated copy.' : ''}`, 'neutral', 'info');
