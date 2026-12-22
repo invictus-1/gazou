@@ -795,6 +795,27 @@ fn format_for(ext: &str) -> Option<ImageFormat> {
     })
 }
 
+/// Is the file what its name says? If not, writing it by its name would lose what the name doesn't tell, the
+/// frames of a GIF called .png for example. One that can't be recognized is left to the decoder.
+fn as_named(ext: &str, bytes: &[u8]) -> Result<(), String> {
+    match image::guess_format(bytes) {
+        Ok(f) if Some(f) != format_for(ext) => {
+            let kind = match f {
+                ImageFormat::Jpeg => "a JPEG",
+                ImageFormat::Png => "a PNG",
+                ImageFormat::Gif => "a GIF",
+                ImageFormat::WebP => "a WebP",
+                ImageFormat::Tiff => "a TIFF",
+                ImageFormat::Bmp => "a BMP",
+                ImageFormat::Avif => "an AVIF",
+                _ => "another kind of picture",
+            };
+            Err(format!("This file is really {kind}. Use Save as."))
+        }
+        _ => Ok(()),
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Saved {
@@ -814,53 +835,55 @@ fn saved(path: &Path, lossless: bool) -> Result<Saved, String> {
 /// pixels are rotated and re-encoded losslessly. GIF/SVG/AVIF/ICO: refused.
 #[tauri::command]
 async fn rotate_file(path: String, turns: i32) -> Result<Saved, String> {
-    slow(move || {
-        let p = PathBuf::from(&path);
-        require_image(&p)?;
-        let ext = ext_of(&p);
-        let bytes = read_image(&p).map_err(unreadable(&p))?;
-        let turns = turns.rem_euclid(4);
-        let tagged = match ext.as_str() {
-            e if is_jpeg(e) => Some(orient::rotate(&bytes, turns)),
-            "tif" | "tiff" => Some(orient::turn_tiff(&bytes, |o| orient::compose(o, turns))),
-            _ => None,
-        };
-        let out = match tagged {
-            Some(Some(out)) => out,
-            Some(None) => return Err("This file can't be rotated without losing part of it, so it wasn't changed.".into()),
-            None => {
-                match ext.as_str() {
-                    "png" | "bmp" | "dib" | "webp" => {}
-                    "gif" => return Err("Rotating GIFs isn't supported yet.".into()),
-                    _ => return Err(format!("Rotating .{ext} files isn't supported.")),
+    slow(move || turn_file(&path, turns)).await
+}
+
+fn turn_file(path: &str, turns: i32) -> Result<Saved, String> {
+    let p = PathBuf::from(path);
+    require_image(&p)?;
+    let ext = ext_of(&p);
+    let bytes = read_image(&p).map_err(unreadable(&p))?;
+    let turns = turns.rem_euclid(4);
+    let tagged = match ext.as_str() {
+        e if is_jpeg(e) => Some(orient::rotate(&bytes, turns)),
+        "tif" | "tiff" => Some(orient::turn_tiff(&bytes, |o| orient::compose(o, turns))),
+        _ => None,
+    };
+    let out = match tagged {
+        Some(Some(out)) => out,
+        Some(None) => return Err("This file can't be rotated without losing part of it, so it wasn't changed.".into()),
+        None => {
+            match ext.as_str() {
+                "png" | "bmp" | "dib" | "webp" => {}
+                "gif" => return Err("Rotating GIFs isn't supported yet.".into()),
+                _ => return Err(format!("Rotating .{ext} files isn't supported.")),
+            }
+            as_named(&ext, &bytes)?;
+            if pixels::holds_more(&ext, &bytes) {
+                return Err("Rotating animated images isn't supported yet.".into());
+            }
+            let Picture { img, icc, exif, room: _room } = pixels::decode(&bytes, pixels::OPENED).map_err(unworkable)?;
+            let img = rotate_pixels(img, turns);
+            let mut out = Vec::new();
+            match ext.as_str() {
+                "png" => {
+                    pixels::encode(&img, PngEncoder::new(&mut out), None, None).map_err(unworkable)?;
+                    pixels::keep_png_info(&bytes, out, turns % 2 == 1)
                 }
-                if pixels::holds_more(&ext, &bytes) {
-                    return Err("Rotating animated images isn't supported yet.".into());
+                "webp" => {
+                    let exif = exif.and_then(|mut e| metadata::upright(&mut e).map(|_| e));
+                    pixels::encode(&img, WebPEncoder::new_lossless(&mut out), icc, exif).map_err(unworkable)?;
+                    out
                 }
-                let Picture { img, icc, exif, room: _room } = pixels::decode(&bytes, pixels::OPENED).map_err(unworkable)?;
-                let img = rotate_pixels(img, turns);
-                let mut out = Vec::new();
-                match ext.as_str() {
-                    "png" => {
-                        pixels::encode(&img, PngEncoder::new(&mut out), None, None).map_err(unworkable)?;
-                        pixels::keep_png_info(&bytes, out, turns % 2 == 1)
-                    }
-                    "webp" => {
-                        let exif = exif.and_then(|mut e| metadata::upright(&mut e).map(|_| e));
-                        pixels::encode(&img, WebPEncoder::new_lossless(&mut out), icc, exif).map_err(unworkable)?;
-                        out
-                    }
-                    _ => {
-                        img.write_to(&mut Cursor::new(&mut out), ImageFormat::Bmp).map_err(|e| unworkable(e.to_string()))?;
-                        out
-                    }
+                _ => {
+                    img.write_to(&mut Cursor::new(&mut out), ImageFormat::Bmp).map_err(|e| unworkable(e.to_string()))?;
+                    out
                 }
             }
-        };
-        write_atomic(&p, &out, true)?;
-        saved(&p, true)
-    })
-    .await
+        }
+    };
+    write_atomic(&p, &out, true)?;
+    saved(&p, true)
 }
 
 fn rotate_pixels(img: DynamicImage, turns: i32) -> DynamicImage {
@@ -907,43 +930,46 @@ async fn save_image(request: Request<'_>) -> Result<Saved, String> {
     let keep = metadata::Keep::parse(&header("meta").unwrap_or_default());
     let tauri::ipc::InvokeBody::Raw(data) = request.body() else { return Err("Expected image bytes".into()) };
     let data = data.clone();
-    slow(move || {
-        let ext = ext_of(&path);
-        if !SAVEABLE.contains(&ext.as_str()) {
-            return Err("Gazou can't save that file type.".into());
-        }
-        let replacing = source.as_deref().is_some_and(|s| same_place(s, &path));
-        let source = source.filter(|s| still_original(s, &expected));
-        if replacing && source.is_none() {
-            return Err("The picture changed or moved. Use Save as to keep your edits.".into());
-        }
+    slow(move || save_to(&path, source, &expected, keep, data)).await
+}
+
+fn save_to(path: &Path, source: Option<PathBuf>, expected: &str, keep: metadata::Keep, data: Vec<u8>) -> Result<Saved, String> {
+    let ext = ext_of(path);
+    if !SAVEABLE.contains(&ext.as_str()) {
+        return Err("Gazou can't save that file type.".into());
+    }
+    let replacing = source.as_deref().is_some_and(|s| same_place(s, path));
+    let source = source.filter(|s| still_original(s, expected));
+    if replacing && source.is_none() {
+        return Err("The picture changed or moved. Use Save as to keep your edits.".into());
+    }
+    if replacing {
+        let old = read_image(path)?;
+        as_named(&ext, &old)?;
         // Saving over an animation or a TIFF with pages would keep only the one picture.
-        if source.as_deref().is_some_and(|s| same_place(s, &path)) && matches!(ext.as_str(), "png" | "webp" | "tif" | "tiff") {
-            if read_image(&path).is_ok_and(|b| pixels::holds_more(&ext, &b)) {
-                return Err("This file holds more than one picture, and saving would keep only this one. Use Save as instead.".into());
-            }
+        if pixels::holds_more(&ext, &old) {
+            return Err("This file holds more than one picture, and saving would keep only this one. Use Save as instead.".into());
         }
-        let bytes = match ext.as_str() {
-            "bmp" | "dib" | "tif" | "tiff" | "ico" => {
-                let Picture { img, room: _room, .. } = pixels::decode(&data, pixels::OPENED).map_err(unworkable)?;
-                let img = if ext == "ico" && img.width().max(img.height()) > 256 { img.thumbnail(256, 256) } else { img };
-                let mut out = Cursor::new(Vec::new());
-                img.write_to(&mut out, format_for(&ext).unwrap()).map_err(|e| unworkable(e.to_string()))?;
-                out.into_inner()
+    }
+    let bytes = match ext.as_str() {
+        "bmp" | "dib" | "tif" | "tiff" | "ico" => {
+            let Picture { img, room: _room, .. } = pixels::decode(&data, pixels::OPENED).map_err(unworkable)?;
+            let img = if ext == "ico" && img.width().max(img.height()) > 256 { img.thumbnail(256, 256) } else { img };
+            let mut out = Cursor::new(Vec::new());
+            img.write_to(&mut out, format_for(&ext).unwrap()).map_err(|e| unworkable(e.to_string()))?;
+            out.into_inner()
+        }
+        "jpg" | "jpeg" | "jfif" | "jpe" => match source.as_deref().map(source_exif) {
+            Some(exif) => {
+                let (w, h) = jpeg_size(&data).unwrap_or((0, 0));
+                metadata::carry(exif.as_deref(), data, keep, w, h)
             }
-            "jpg" | "jpeg" | "jfif" | "jpe" => match source.as_deref().map(source_exif) {
-                Some(exif) => {
-                    let (w, h) = jpeg_size(&data).unwrap_or((0, 0));
-                    metadata::carry(exif.as_deref(), data, keep, w, h)
-                }
-                None => data,
-            },
-            _ => data,
-        };
-        write_checked(&path, &bytes, replacing, replacing.then_some(expected.as_str()))?;
-        saved(&path, false)
-    })
-    .await
+            None => data,
+        },
+        _ => data,
+    };
+    write_checked(path, &bytes, replacing, replacing.then_some(expected))?;
+    saved(path, false)
 }
 
 /// The EXIF block of the image at `p` (JPEG, HEIC, PNG or WebP), if it has one. Not from a TIFF or
@@ -1457,6 +1483,51 @@ mod tests {
         p.set_readonly(false);
         fs::set_permissions(&f, p).unwrap();
         assert_eq!(fs::read_dir(&d).unwrap().count(), 2);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Two frames, red and blue.
+    fn animation() -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut gif = image::codecs::gif::GifEncoder::new(&mut out);
+        for c in [[255, 0, 0, 255], [0, 0, 255, 255]] {
+            gif.encode_frame(image::Frame::new(image::RgbaImage::from_pixel(4, 2, image::Rgba(c)))).unwrap();
+        }
+        drop(gif);
+        out
+    }
+    fn png_of(w: u32, h: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        pixels::encode(&DynamicImage::new_rgb8(w, h), PngEncoder::new(&mut out), None, None).unwrap();
+        out
+    }
+    /// Saves `new` over the picture at `f`, as the page does.
+    fn save_over(f: &Path, new: Vec<u8>) -> Result<Saved, String> {
+        let stamp = stamp(&fs::metadata(f).unwrap());
+        save_to(f, Some(f.to_path_buf()), &stamp, metadata::Keep::All, new)
+    }
+
+    #[test]
+    fn a_picture_with_the_wrong_ending_is_not_written_over() {
+        let d = folder("wrong-ending");
+        let jpeg = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/02-photo.jpg")).unwrap();
+        for (name, holds, kind) in [("a.png", animation(), "a GIF"), ("b.webp", animation(), "a GIF"), ("c.bmp", animation(), "a GIF"), ("d.png", jpeg, "a JPEG")] {
+            let f = d.join(name);
+            fs::write(&f, &holds).unwrap();
+            for tried in [turn_file(&f.to_string_lossy(), 1), save_over(&f, png_of(4, 2))] {
+                assert_eq!(tried.err(), Some(format!("This file is really {kind}. Use Save as.")), "{name}");
+            }
+            assert_eq!(fs::read(&f).unwrap(), holds, "{name}");
+        }
+        let f = d.join("e.jpg");
+        fs::write(&f, animation()).unwrap();
+        assert!(save_over(&f, png_of(4, 2)).is_err());
+        assert_eq!(fs::read(&f).unwrap(), animation());
+        // With the right one it's turned as before.
+        let f = d.join("f.png");
+        fs::write(&f, png_of(4, 2)).unwrap();
+        turn_file(&f.to_string_lossy(), 1).unwrap();
+        assert_eq!(pixels::decode(&fs::read(&f).unwrap(), pixels::OPENED).unwrap().img.width(), 2);
         let _ = fs::remove_dir_all(&d);
     }
 
