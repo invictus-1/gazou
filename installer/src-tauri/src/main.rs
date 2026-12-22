@@ -183,16 +183,16 @@ fn do_install(app: &AppHandle, opts: InstallOpts) -> Result<(), String> {
 
     // 1: copy Gazou (to a temp name first, so a failed copy never leaves a broken exe)
     let tmp = dir.join(format!("Gazou-{}.exe.partial", std::process::id()));
-    {
-        let mut f = fs::File::create_new(&tmp).map_err(err("Couldn't write Gazou"))?;
+    write_whole(&tmp, |f| {
         let chunk = 512 * 1024;
         let total = PAYLOAD.len();
         for (i, part) in PAYLOAD.chunks(chunk).enumerate() {
-            f.write_all(part).map_err(err("Couldn't write Gazou"))?;
+            f.write_all(part)?;
             emit(1, (((i + 1) * chunk).min(total)) as f32 / total as f32);
         }
-        f.sync_all().map_err(err("Couldn't write Gazou"))?;
-    }
+        Ok(())
+    })
+    .map_err(err("Couldn't write Gazou"))?;
     if let Err(e) = fs::rename(&tmp, &exe) {
         let _ = fs::remove_file(&tmp);
         return Err(if e.raw_os_error() == Some(32) || e.kind() == ErrorKind::PermissionDenied { "in_use".into() } else { format!("Couldn't replace Gazou: {e}") });
@@ -231,14 +231,35 @@ fn do_install(app: &AppHandle, opts: InstallOpts) -> Result<(), String> {
     Ok(())
 }
 
+/// Makes a new file, which goes again if it can't be written whole (the drive is full, for example).
+fn write_whole(path: &Path, write: impl FnOnce(&mut fs::File) -> std::io::Result<()>) -> std::io::Result<()> {
+    let mut file = fs::File::create_new(path)?;
+    let done = write(&mut file).and_then(|()| file.sync_all());
+    drop(file);
+    done.inspect_err(|_| drop(fs::remove_file(path)))
+}
+
 // Never truncate an existing link or hard link to write the new contents.
 fn write_sibling(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let part = path.with_extension(format!("{}.partial", std::process::id()));
-    let mut file = fs::File::create_new(&part)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(part, path)
+    write_whole(&part, |f| f.write_all(bytes))?;
+    fs::rename(&part, path).inspect_err(|_| drop(fs::remove_file(&part)))
+}
+
+#[test]
+fn a_failed_copy_leaves_no_partial_file() {
+    let dir = std::env::temp_dir().join(format!("gazou-setup-copy-test-{}", std::process::id()));
+    fs::create_dir_all(dir.join("Licences.txt")).unwrap(); // a folder in the file's place: the last step fails
+    let full = write_whole(&dir.join("Gazou-1.exe.partial"), |f| f.write_all(b"half").and(Err(ErrorKind::StorageFull.into())));
+    let failed = write_sibling(&dir.join("Licences.txt"), b"x").is_err();
+    // Someone else's file of that name is left alone.
+    fs::write(dir.join("theirs"), "x").unwrap();
+    let theirs = write_whole(&dir.join("theirs"), |_| Ok(())).is_err() && dir.join("theirs").exists();
+    let mut left: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
+    left.sort();
+    let _ = fs::remove_dir_all(&dir);
+    assert!(full.is_err() && failed && theirs);
+    assert_eq!(left, ["Licences.txt", "theirs"]);
 }
 
 fn make_link(exe: &Path, at: &Path) -> Result<(), String> {
@@ -413,15 +434,45 @@ fn quit(app: AppHandle, state: State<AppState>) {
 
 fn step_aside(state: &AppState) {
     if let Some(dir) = state.cleanup.lock().unwrap().take() {
-        // A running exe can't be deleted, but it can be moved. Then the install folder goes.
-        if !forget::no_links(&dir.join(UNINSTALLER)) { return; }
-        let parked = std::env::temp_dir().join(format!("gazou-uninstalled-{}", std::process::id()));
-        if fs::create_dir(&parked).is_err() { return; }
-        let _ = fs::rename(dir.join(UNINSTALLER), parked.join("uninstaller.tmp"));
-        let _ = fs::rename(dir.join("Licences.txt"), parked.join("Licences.txt"));
-        // Only an empty folder can go. A photo or a third-party file stays put.
-        let _ = fs::remove_dir(&dir);
+        // The second one for a Temp on another drive.
+        let local = dirs::data_local_dir().map(|d| d.join("Temp"));
+        leave(&dir, &[Some(std::env::temp_dir()), local].into_iter().flatten().collect::<Vec<_>>());
     }
+}
+
+/// A running exe can't be deleted, but it can be moved, on the same drive. Then the install folder goes.
+fn leave(dir: &Path, temps: &[PathBuf]) {
+    if !forget::no_links(&dir.join(UNINSTALLER)) { return; }
+    // Seikatsu's cleaning knows files with this name.
+    let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let name = format!("gazou-uninstalled-{}{time}.tmp", std::process::id());
+    let _ = temps.iter().any(|t| fs::rename(dir.join(UNINSTALLER), t.join(&name)).is_ok());
+    let _ = fs::remove_file(dir.join("Licences.txt"));
+    // Only an empty folder can go. A photo or a third-party file stays put.
+    let _ = fs::remove_dir(dir);
+}
+
+#[test]
+fn the_uninstaller_leaves_one_file_in_temp() {
+    let root = std::env::temp_dir().join(format!("gazou-setup-leave-test-{}", std::process::id()));
+    let (dir, temp) = (root.join("Gazou"), root.join("Temp"));
+    let fill = || {
+        for d in [&dir, &temp] { fs::create_dir_all(d).unwrap(); }
+        for f in [UNINSTALLER, "Licences.txt"] { fs::write(dir.join(f), "x").unwrap(); }
+    };
+    fill();
+    // The first one can't be reached, as if it were on another drive.
+    leave(&dir, &[root.join("not there"), temp.clone()]);
+    let names: Vec<_> = fs::read_dir(&temp).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+    let gone = !dir.exists();
+    fill();
+    fs::write(dir.join("photo.jpg"), "x").unwrap();
+    leave(&dir, &[temp]);
+    let photo = dir.join("photo.jpg").exists();
+    let _ = fs::remove_dir_all(&root);
+    assert!(gone && photo && names.len() == 1);
+    let number = names[0].strip_prefix("gazou-uninstalled-").and_then(|n| n.strip_suffix(".tmp"));
+    assert!(number.is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())), "{names:?}");
 }
 
 #[link(name = "kernel32")]

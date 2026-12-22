@@ -102,12 +102,33 @@ fn clear(dir: &Path) -> Vec<PathBuf> {
     stuck
 }
 
-/// Takes the list of problems away, and with `all` the settings and the small copies of pictures too.
+/// Removes the copies of pictures Gazou made for itself: the small ones, those it shows instead of a HEIC, RAW or
+/// TIFF, and pasted ones. Without Gazou nothing would clear them any more.
+fn forget_copies(data: &Path) -> bool {
+    const COPIES: [&str; 4] = ["thumbs", "converted", "pasted", "dates"];
+    let there = |d: &PathBuf| fs::symlink_metadata(d).is_ok_and(|m| real_folder(&m));
+    let left = || COPIES.iter().map(|c| data.join(c)).filter(there).collect::<Vec<_>>();
+    for wait in [0, 250, 500] {
+        if left().is_empty() || !no_links(&data.join("x")) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(wait));
+        for d in left() {
+            clear(&d);
+        }
+    }
+    left().is_empty()
+}
+
+/// Takes the list of problems and the copies of pictures away, and with `all` the settings, picks and stars too.
 /// `data`: Gazou's folders, the one with the list first. Says what had to stay, or nothing.
 pub fn forget(data: &[PathBuf], all: bool, admin: bool) -> String {
     let mut left = String::new();
     if data.first().is_some_and(|d| !forget_problems(d, admin)) {
         left += "The list of problems Gazou kept (the file problems.txt) couldn't be deleted. It holds no names, only what went wrong and when. ";
+    }
+    if let Some(d) = data.first().filter(|d| !all && !forget_copies(d)) {
+        left += &format!("Some copies of pictures that Gazou made for itself couldn't be deleted. They are in {}. ", d.display());
     }
     for dir in data.iter().filter(|d| all && fs::symlink_metadata(d).is_ok()) {
         if !no_links(&dir.join("x")) {
@@ -205,11 +226,17 @@ mod tests {
         let (data, other) = (root.join("data"), root.join("other"));
         let there = |d: &Path| OURS.iter().filter(|f| d.join(f).exists()).count();
 
-        // Keeping the settings: only the list goes, also as administrator. What isn't Gazou's stays.
+        // Keeping the settings: only the list and the copies of pictures go, also as administrator. What isn't Gazou's stays.
         for admin in [false, true] {
             fill(&data);
+            for copy in ["converted/b.png", "pasted/c.png", "dates/d.txt", "wallpaper/e.jpg"] {
+                fs::create_dir_all(data.join(copy).parent().unwrap()).unwrap();
+                fs::write(data.join(copy), "x").unwrap();
+            }
             assert_eq!(forget(&[data.clone()], false, admin), "");
-            assert!(!data.join(LIST).exists() && !data.join(NOTES).exists() && data.join("settings.json").exists() && data.join("thumbs/a.jpg").exists());
+            assert!(!data.join(LIST).exists() && !data.join(NOTES).exists() && data.join("settings.json").exists());
+            // Windows may still show the one on the desktop.
+            assert!(["thumbs", "converted", "pasted", "dates"].iter().all(|c| !data.join(c).exists()) && data.join("wallpaper/e.jpg").exists());
         }
         fill(&data);
         for theirs in ["Problems/diary.txt", "Problem notes/diary.txt", "Problem notes/2026-12-13.txt"] {
@@ -251,6 +278,13 @@ mod tests {
             assert_eq!(forget(&[data.clone()], all, admin), "");
             assert_eq!(there(&other), OURS.len());
         }
+
+        // So are the folders of the copies.
+        fs::create_dir_all(&data).unwrap();
+        link(&data.join("thumbs"), &other.join("thumbs"));
+        assert_eq!(forget(&[data.clone()], false, false), "");
+        assert!(other.join("thumbs/a.jpg").exists());
+        fs::remove_dir(data.join("thumbs")).unwrap();
 
         // In use by another program, so it can't go. That is said, and all the rest goes.
         fill(&data);

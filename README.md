@@ -84,7 +84,7 @@ No ads, no account, no cloud, no waiting.
 <img src="docs/screenshots/setup.jpg" alt="Gazou Setup: welcome, installing and done screens" width="900" />
 </div>
 
-Gazou appears in the Start menu, in **Open with**, and in **Settings → Apps**, where you can uninstall it like any other app. Your settings, picks and stars stay unless you tick the box that removes them too.
+Gazou appears in the Start menu, in **Open with**, and in **Settings → Apps**, where you can uninstall it like any other app. Its own copies of pictures always go. Your settings, picks and stars stay unless you tick the box that removes them too.
 
 If your PC is missing WebView2, Setup offers to get it from Microsoft.
 
@@ -139,7 +139,7 @@ Rotating GIF, animated PNG/WebP, SVG, AVIF, ICO, HEIC and RAW is on screen only;
 
 ## Privacy
 
-Gazou never uploads your images or anything about them. Picks, rejects and stars are kept in Gazou's own data folder, not written into your files. It makes one kind of network request: asking GitHub for the latest release (once a day, or when you click **Check for updates**). Turn that off in Settings and Gazou works completely offline. Settings, window size and the thumbnail cache stay on your PC.
+Gazou never uploads your images or anything about them. Picks, rejects and stars are kept in Gazou's own data folder, not written into your files. It makes one kind of network request: asking GitHub for the latest release (once a day, or when you click **Check for updates**). Turn that off in Settings and Gazou works completely offline. Settings and window size stay on your PC, and so do the copies of pictures Gazou makes to show them faster: small ones for the filmstrip, full-size ones of HEIC, RAW and TIFF, and pasted ones. A copy goes when you delete its picture in Gazou, and otherwise after 60 to 180 days without use; pasted ones after a week.
 
 When something goes wrong, Gazou writes down what, in which part of it, and when: fixed sentences and numbers only. Never a file or folder name, what a picture shows, what kind of file it was, or anything you type. Entries older than 30 days are removed and nothing is ever sent. **Settings → Problems** shows the whole list, copies it for when you ask for help, empties it or switches it off.
 
