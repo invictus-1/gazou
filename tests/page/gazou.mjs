@@ -165,7 +165,8 @@ export async function start({ names = ['1.jpg', '2.jpg', '3.jpg'], dir = DIR, pr
     last = s.src;
     const el = new Image();
     el.src = s.src;
-    queueMicrotask(() => { if (!app.ended && page.find('Stage')?.props.src === s.src) page.find('Stage').props.onShown({ src: s.src, w: 200, h: 100, el }); });
+    // Unpacking a picture takes a moment.
+    setTimeout(() => { if (!app.ended && page.find('Stage')?.props.src === s.src) page.find('Stage').props.onShown({ src: s.src, w: 200, h: 100, el }); }, 1);
   };
   app.after();
   await wait(30);

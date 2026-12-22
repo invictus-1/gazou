@@ -321,6 +321,20 @@ export default function App() {
   }, [say, paths.pasted]); // eslint-disable-line react-hooks/exhaustive-deps
   const openPath = useCallback((p: string) => openFolder(api.listFolder(p, sortRef.current)), [openFolder]);
 
+  const takeList = (f: Folder) => {
+    serveFolder(f);
+    setAllFiles((old) => {
+      const had = new Map(old.map((x) => [x.path, x]));
+      // Unchanged files keep their entry. (So does one whose version newVersion had to nudge on.)
+      const next = f.files.map((x) => {
+        const o = had.get(x.path);
+        // Keep the decoded original while editing. Save checks its stamp again on disk.
+        if (o && editingRef.current && o.path === shownRef.current.curPath) return o;
+        return o && o.stamp === x.stamp && o.size === x.size && o.modified >= x.modified && o.modified - x.modified < 10 ? o : x;
+      });
+      return next.length === old.length && next.every((x, i) => x === old[i]) ? old : next;
+    });
+  };
   /** Lists the folder again (new files, a new order) without leaving the current image. */
   const refreshList = useCallback(async () => {
     if (!folder) return;
@@ -332,18 +346,7 @@ export default function App() {
       const { curPath } = shownRef.current;
       if (editingRef.current && !f!.files.some((x) => x.path === curPath)) { await new Promise((r) => setTimeout(r, 500)); await list(); }
       if (dirKey(openedFolder.current) !== dirKey(f.folder)) return; // another folder was opened meanwhile
-      serveFolder(f);
-      setAllFiles((old) => {
-        const had = new Map(old.map((x) => [x.path, x]));
-        // Unchanged files keep their entry. (So does one whose version newVersion had to nudge on.)
-        const next = f.files.map((x) => {
-          const o = had.get(x.path);
-          // Keep the decoded original while editing. Save checks its stamp again on disk.
-          if (o && editingRef.current && o.path === shownRef.current.curPath) return o;
-          return o && o.stamp === x.stamp && o.size === x.size && o.modified >= x.modified && o.modified - x.modified < 10 ? o : x;
-        });
-        return next.length === old.length && next.every((x, i) => x === old[i]) ? old : next;
-      });
+      takeList(f);
     } catch { /* the folder may be gone; keep what we have */ }
   }, [folder]);
   useEffect(() => { refreshList(); }, [prefs.sortBy, prefs.sortDesc]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -381,19 +384,23 @@ export default function App() {
     openFolder(launched).finally(show);
     first.then((one) => {
       if (!one) return;
-      listing.then((all) => {
+      listing.then(async (listed) => {
+        if (!listed || listed === one) return;
+        // Turned or deleted meanwhile: that list is from before it.
+        let all = listed, n = 0;
+        while (n !== changes.current) { n = changes.current; all = await api.listFolder(one.folder, sortRef.current); }
         // Still on the launch folder (nothing else opened meanwhile): fill it in, staying on the image.
-        if (!all || all === one || !all.files.length || dirKey(all.folder) !== dirKey(one.folder) || dirKey(openedFolder.current) !== dirKey(all.folder)) return;
-        serveFolder(all);
-        setAllFiles((old) => {
-          const held = editingRef.current && old.find((e) => e.path === shownRef.current.curPath);
-          return held ? all.files.map((e) => e.path === held.path ? held : e) : all.files;
-        });
+        if (!all.files.length || dirKey(all.folder) !== dirKey(one.folder) || dirKey(openedFolder.current) !== dirKey(all.folder)) return;
+        takeList(all);
+        // If it was deleted, on to its neighbour.
+        const { files, index } = listed;
+        const near = [...files.slice(index + 1), ...files.slice(0, index).reverse()].find((x) => all.files.some((f) => f.path === x.path));
         setCurPath((p) => {
-          const name = baseName(p).toLowerCase();
-          return all.files.find((x) => x.name.toLowerCase() === name)?.path ?? p;
+          if (!p) return near?.path ?? p;
+          const name = baseName(p);
+          return (all.files.find((x) => x.name === name) ?? all.files.find((x) => x.name.toLowerCase() === name.toLowerCase()))?.path ?? p;
         });
-      }, () => {});
+      }).catch(() => {});
     }, () => {});
     const un = getCurrentWebview().onDragDropEvent((e) => {
       if (draggingOut.current) return; // our own drag passing over the window

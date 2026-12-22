@@ -201,3 +201,29 @@ test('two quick flips are two steps, a moved slider is one', async () => {
   await g.slide('Contrast', 5); await g.slide('Contrast', 9); await g.key('z', { ctrl: true });
   assert.deepEqual([g.edits.flipH, g.edits.adj.c], [true, 0]);
 });
+
+// The folder is read at once, and then waits for File Explorer.
+const lateFolder = () => {
+  let first = true, go;
+  const gate = new Promise((r) => { go = r; });
+  return { list_folder: async (a, _, plain) => { const f = plain.list_folder(a); if (first) { first = false; await gate; } return f; }, go: async () => { go(); await wait(30); } };
+};
+test('a picture deleted right after opening stays gone when the folder arrives', async () => {
+  const { go, ...on } = lateFolder();
+  await open({ on, names: ['1.jpg', '2.jpg', '3.jpg', '4.jpg'], launch: 2, early: true });
+  assert.equal(g.strip, '3.jpg');
+  await g.key('Delete'); await wait(10);
+  await go();
+  assert.equal(g.strip, '1.jpg,2.jpg,4.jpg');
+  assert.equal(g.shown, '4.jpg');
+});
+
+test('a picture turned right after opening keeps its turn when the folder arrives', async () => {
+  const { go, ...on } = lateFolder();
+  await open({ on, early: true });
+  await g.key('r'); await wait(500);
+  await go();
+  assert.equal(g.strip, '1.jpg,2.jpg,3.jpg');
+  assert.equal(g.find('Filmstrip').props.files[0].stamp, g.stamp(at('1.jpg')));
+  assert.equal(g.find('Stage').props.turns, 0);
+});
