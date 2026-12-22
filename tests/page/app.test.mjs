@@ -165,3 +165,39 @@ test('a crop keeps its part of the picture through a flip and a turn', async () 
   await g.key('h'); assert.equal(await dots(), 'red');
   await g.key('r'); assert.equal(await dots(), 'red');
 });
+
+const near = (a, b) => { for (const k of ['x', 'y', 'w', 'h']) assert.ok(Math.abs(a[k] - b[k]) < 1e-9, `${k}: ${JSON.stringify(a)} ${JSON.stringify(b)}`); };
+test('taking a turn or flip back takes the crop frame along', async () => {
+  const frame = { x: 0.1, y: 0.2, w: 0.3, h: 0.4 };
+  for (const k of ['r', 'h', 'v']) {
+    await open();
+    await g.key('h'); await g.key('c');
+    g.frame.onChange(frame); await wait(5);
+    await g.key(k);
+    const turned = g.frame.rect;
+    await g.key('z', { ctrl: true }); near(g.frame.rect, frame);
+    await g.key('y', { ctrl: true }); near(g.frame.rect, turned);
+    // Also a step from before the frame was drawn.
+    await g.key('z', { ctrl: true }); await g.key('z', { ctrl: true });
+    near(g.frame.rect, { ...frame, x: 0.6 });
+    g.end();
+  }
+});
+
+test('Ctrl+Z after a turn and a flip of a HEIC takes only the flip', async () => {
+  await open({ names: ['1.heic', '2.heic'] });
+  await g.key('r'); await g.key('h');
+  assert.deepEqual([g.edits.turns, g.edits.flipH], [1, true]);
+  await g.key('z', { ctrl: true });
+  assert.deepEqual([g.edits.turns, g.edits.flipH], [1, false]);
+  await g.key('z', { ctrl: true });
+  assert.deepEqual([g.edits.turns, g.edits.flipH], [0, false]);
+});
+
+test('two quick flips are two steps, a moved slider is one', async () => {
+  await open();
+  await g.key('h'); await g.key('v'); await g.key('z', { ctrl: true });
+  assert.deepEqual([g.edits.flipH, g.edits.flipV], [true, false]);
+  await g.slide('Contrast', 5); await g.slide('Contrast', 9); await g.key('z', { ctrl: true });
+  assert.deepEqual([g.edits.flipH, g.edits.adj.c], [true, 0]);
+});

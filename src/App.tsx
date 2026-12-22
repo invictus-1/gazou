@@ -6,7 +6,7 @@ import {
   api, baseName, serveFolder, canEdit, canRotateOnDisk, Damaged, dirName, Entry, errText, ext, fileUrl, Folder, formatBytes, formatDate, Info,
   Keep, needsConvert, RAW, Rating, Sort, viewUrl,
 } from './api';
-import { Adjust, Edits, encode, hasGeometry, isDirty, NO_EDITS, Rect, renderGeometry, rotateRect, saveableExt, turned } from './edit';
+import { Adjust, Edits, encode, hasGeometry, isDirty, NO_EDITS, Rect, reframe, renderGeometry, rotateRect, saveableExt, turned } from './edit';
 import { geometryMatrix, Mark, Tool } from './marks';
 import { Stage, Shown, MIN_ZOOM, MAX_ZOOM } from './Stage';
 import { Filmstrip, releaseThumbs } from './Filmstrip';
@@ -520,7 +520,10 @@ export default function App() {
       const n = typeof next === 'function' ? next(from) : next;
       const h = history.current;
       const now = Date.now();
-      if (key !== h.lastKey || now - h.lastAt > 700) h.undo.push(prev);
+      // A turn that was only on screen is a step of its own.
+      if (adopt && key !== 'adopt') h.undo.push(prev, from);
+      // A slider that is being moved is one step.
+      else if (key === 'step' || key !== h.lastKey || now - h.lastAt > 700) h.undo.push(prev);
       h.lastKey = key; h.lastAt = now; h.redo = [];
       return n;
     });
@@ -536,11 +539,15 @@ export default function App() {
     return t ? turned(e, t) : e;
   };
   const edited = dirty || cropMode || screenTurns() !== 0;
-  const undo = () => {
-    const h = history.current;
-    if (h.undo.length) { h.redo.push(edits); setEdits(h.undo.pop()!); h.lastKey = ''; return true; }
-    return false;
+  /** One step back, or forward again. An open crop frame stays around the same part of the picture. */
+  const step = (from: Edits[], to: Edits[]) => {
+    const next = from.pop();
+    if (!next) return false;
+    to.push(edits); setEdits(next); setCropRect((r) => reframe(r, edits, next));
+    history.current.lastKey = '';
+    return true;
   };
+  const undo = () => step(history.current.undo, history.current.redo);
 
   /* ---------- navigation (asks first when there are unsaved edits) ---------- */
   const guard = useCallback((then: () => void) => {
@@ -1207,8 +1214,7 @@ export default function App() {
     else if (ctrl && lk === 'z') {
       if (!undo() && lastUndo.current) { lastUndo.current(); setToast(null); }
     } else if (ctrl && lk === 'y') {
-      const h = history.current;
-      if (h.redo.length) { h.undo.push(edits); setEdits(h.redo.pop()!); h.lastKey = ''; }
+      step(history.current.redo, history.current.undo);
     } else if (ctrl && digit != null) { if (culling) setStars(Number(digit)); else cullingOff(); }
     else if (ctrl) used = false;
     else if (k === 'ArrowRight' || k === 'PageDown') { if (slideshow) slideStep.current(1); else goTo(index + 1); }

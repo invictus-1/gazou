@@ -24,6 +24,9 @@ export const rotateRect = (r: Rect, turns: number) => {
  * flip on it has to be turned the other way. */
 export const turned = (e: Edits, turns: number): Edits =>
   ({ ...e, turns: e.turns + (e.flipH !== e.flipV ? -turns : turns), crop: e.crop && rotateRect(e.crop, turns) });
+const flipRect = (r: Rect, e: Edits): Rect => ({ ...r, x: e.flipH ? 1 - r.x - r.w : r.x, y: e.flipV ? 1 - r.y - r.h : r.y });
+/** A frame drawn over the picture as `was`, around the same part of it as `now`. */
+export const reframe = (r: Rect, was: Edits, now: Edits) => flipRect(rotateRect(flipRect(r, was), now.turns - was.turns), now);
 
 /** Per-channel linear transfer after saturation: out = slope * in + intercept. */
 export function adjustParams(a: Adjust) {
