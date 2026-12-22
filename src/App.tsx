@@ -191,8 +191,8 @@ export default function App() {
   const editing = dirty || cropMode;
   const editingRef = useRef(false);
   editingRef.current = editing;
-  const shownRef = useRef({ filter, curPath });
-  shownRef.current = { filter, curPath };
+  const shownRef = useRef({ filter, curPath, files });
+  shownRef.current = { filter, curPath, files };
   const path = current?.path ?? '';
   const isPasted = (p: string) => !!paths.pasted && dirKey(dirName(p)) === dirKey(paths.pasted);
 
@@ -307,19 +307,22 @@ export default function App() {
       const f = await listing;
       if (!f) return;
       if (!f.files.length) { say('No images in that folder.', 'danger'); return; }
-      leaveImage();
-      serveFolder(f);
-      setAllFiles(f.files); setCurPath(f.files[f.index].path); setFolder(f.folder); setFilter('all');
-      openedFolder.current = f.folder;
-      setZoom(null); setEdits(NO_EDITS); setCropMode(false); setMarkTool(null); setCompare(null); setMenu(null);
-      history.current = { undo: [], redo: [], lastKey: '', lastAt: 0 };
-      setRatings({});
-      readMarks();
-      // The Pasted working folder isn't worth listing under Recent.
-      if (!paths.pasted || dirKey(f.folder) !== dirKey(paths.pasted)) {
-        const r = [f.folder, ...ls.get<string[]>('recent', []).filter((x) => x.toLowerCase() !== f.folder.toLowerCase())].slice(0, 5);
-        ls.set('recent', r); setRecent(r);
-      }
+      // Asked here again: a slow drive leaves time to begin an edit meanwhile.
+      guardRef.current(() => {
+        leaveImage();
+        serveFolder(f);
+        setAllFiles(f.files); setCurPath(f.files[f.index].path); setFolder(f.folder); setFilter('all');
+        openedFolder.current = f.folder;
+        setZoom(null); setEdits(NO_EDITS); setCropMode(false); setMarkTool(null); setCompare(null); setMenu(null);
+        history.current = { undo: [], redo: [], lastKey: '', lastAt: 0 };
+        setRatings({});
+        readMarks();
+        // The Pasted working folder isn't worth listing under Recent.
+        if (!paths.pasted || dirKey(f.folder) !== dirKey(paths.pasted)) {
+          const r = [f.folder, ...ls.get<string[]>('recent', []).filter((x) => x.toLowerCase() !== f.folder.toLowerCase())].slice(0, 5);
+          ls.set('recent', r); setRecent(r);
+        }
+      });
     } catch (e) {
       say(errText(e), 'danger');
     }
@@ -704,6 +707,20 @@ export default function App() {
   const removeMark = (id: number) => applyEdit((e) => ({ ...e, marks: e.marks.filter((m) => m.id !== id) }), 'erase-' + id);
 
   /* ---------- saving ---------- */
+  const savedRef = useRef(savedEdits);
+  savedRef.current = savedEdits;
+  const saveRun = useRef<Promise<boolean> | null>(null);
+  // A picture that was edited further while it was saved. The edits belong to the picture as it was before, so
+  // that one stays on screen, and the saved one is shown once they are gone.
+  const unseen = useRef<{ path: string; modified: number } | null>(null);
+  useEffect(() => {
+    const u = unseen.current;
+    if (editing || !u) return;
+    unseen.current = null;
+    resetEdits();
+    setAllFiles((fs) => fs.map((f) => (f.path === u.path ? { ...f, modified: u.modified } : f)));
+  }, [editing, resetEdits]);
+  /** True if everything is saved. False also if more was edited while it saved. */
   const doSave = useCallback(async (target?: string): Promise<boolean> => {
     const o = original.current;
     if (!current || !o) return false;
@@ -712,26 +729,39 @@ export default function App() {
     const to = target ?? current.path;
     const toExt = ext(to);
     if (!saveableExt(toExt)) { say(`Can't save as .${toExt}. Choose JPEG, PNG, WebP, BMP or TIFF.`, 'danger'); return false; }
-    setSaving(true);
-    try {
-      const bytes = await encode(o.el, savedEdits(), toExt);
-      const saved = newVersion(to, await api.saveImage(to, bytes, current));
-      changes.current++;
-      if (!target || to.toLowerCase() === current.path.toLowerCase()) {
-        setAllFiles((fs) => fs.map((f) => (f.path === current.path ? { ...f, modified: saved.modified, size: saved.size, stamp: saved.stamp } : f)));
-        resetEdits();
-        say(`Saved ${current.name}`, 'success', 'check');
-      } else {
-        resetEdits();
-        setVisualTurns(null);
-        if (dirKey(dirName(to)) === dirKey(folder)) await openPath(to);
-        say(`Saved ${baseName(to)}`, 'success', 'check');
+    // Ctrl+S held down: the first one saves.
+    if (saveRun.current && !target) return saveRun.current;
+    if (saveRun.current) { say('Still saving. Try again in a moment.', 'neutral', 'info'); return false; }
+    const run = async () => {
+      try {
+        const edits = savedEdits();
+        const bytes = await encode(o.el, edits, toExt);
+        const saved = newVersion(to, await api.saveImage(to, bytes, current));
+        changes.current++;
+        const here = pathRef.current === current.path;
+        const all = here && JSON.stringify(savedRef.current()) === JSON.stringify(edits);
+        if (!target || to.toLowerCase() === current.path.toLowerCase()) {
+          unseen.current = here && !all ? { path: current.path, modified: saved.modified } : null;
+          setAllFiles((fs) => fs.map((f) => (f.path === current.path ? { ...f, modified: here && !all ? f.modified : saved.modified, size: saved.size, stamp: saved.stamp } : f)));
+          if (all) resetEdits();
+          say(`Saved ${current.name}`, 'success', 'check');
+        } else {
+          if (all) {
+            resetEdits();
+            setVisualTurns(null);
+            if (dirKey(dirName(to)) === dirKey(folder)) await openPath(to);
+          }
+          say(`Saved ${baseName(to)}`, 'success', 'check');
+        }
+        return all;
+      } catch (e) {
+        say(errText(e), 'danger');
+        return false;
       }
-      return true;
-    } catch (e) {
-      say(errText(e), 'danger');
-      return false;
-    } finally { setSaving(false); }
+    };
+    setSaving(true);
+    saveRun.current = run();
+    return saveRun.current.finally(() => { saveRun.current = null; setSaving(false); });
   }, [current, edits, cropMode, cropRect, folder, openPath, resetEdits, say]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const saveAs = useCallback(async () => {
@@ -804,13 +834,14 @@ export default function App() {
   const removeFromList = useCallback((p: string) => {
     changes.current++;
     setAllFiles((fs) => fs.filter((f) => f.path !== p));
-    if (p === curPath) {
-      const i = files.findIndex((f) => f.path === p);
-      const next = files[i + 1] ?? files[i - 1];
-      setCurPath(next?.path ?? '');
-    }
+    // By now another picture may be on screen, with edits of its own.
+    const { files, curPath } = shownRef.current;
+    if (p !== curPath) return;
+    const i = files.findIndex((f) => f.path === p);
+    const next = files[i + 1] ?? files[i - 1];
+    setCurPath(next?.path ?? '');
     resetEdits(); setZoom(null);
-  }, [files, curPath, resetEdits]);
+  }, [resetEdits]);
 
   /** Forgets a file's pick and stars (another file may get its name later), and returns them. */
   const dropRating = (p: string): Promise<Rating> => {

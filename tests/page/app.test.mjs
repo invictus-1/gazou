@@ -38,3 +38,100 @@ test('it asks before a reject with unsaved edits goes to the bin', async () => {
   await g.click('Discard');
   assert.match(g.dialog, /^Move 1 rejected image/);
 });
+
+test('a mark drawn while a save runs stays, and the next save has both', async () => {
+  const on = {};
+  await open({ on });
+  const save = held(g.plain.save_image);
+  on.save_image = save.answer;
+  await g.mark(); await g.key('s', { ctrl: true }); await wait(20);
+  assert.equal(save.asked, 1);
+  await g.mark();
+  await save.go();
+  assert.equal(g.toast, 'Saved 1.jpg');
+  assert.equal(g.edits.marks.length, 2);
+  assert.match(g.title, /^1\.jpg •/);
+  // Still drawn on the picture as it was before the first save, so nothing is in the file twice.
+  const stamp = g.stamp(at('1.jpg'));
+  await g.key('s', { ctrl: true }); await wait(30);
+  assert.equal(save.asked, 2);
+  assert.equal(g.calls.filter(([c]) => c === 'save_image').at(-1)[2].headers.stamp, stamp);
+  assert.equal(g.files.get(at('1.jpg')).holds.match(/image\/jpeg/g).length, 1);
+  assert.equal(g.edits.marks.length, 0);
+  assert.match(g.title, /^1\.jpg — /);
+});
+
+test('after such a save, taking the rest back shows what is in the file', async () => {
+  const on = {};
+  await open({ on });
+  const save = held(g.plain.save_image);
+  on.save_image = save.answer;
+  await g.mark(); await g.key('s', { ctrl: true }); await wait(20);
+  await g.mark();
+  await save.go();
+  const before = g.find('Stage').props.src;
+  await g.key('e');
+  await g.click('Revert'); await wait(20);
+  assert.notEqual(g.find('Stage').props.src, before);
+  assert.match(g.find('Stage').props.src, new RegExp(`v=${g.files.get(at('1.jpg')).modified}$`));
+  await g.key('z', { ctrl: true });
+  assert.match(g.title, /^1\.jpg — /);
+});
+
+test('a save that ends after moving on leaves the next picture its edits', async () => {
+  const on = {};
+  await open({ on });
+  const save = held(g.plain.save_image);
+  on.save_image = save.answer;
+  await g.mark(); await g.key('s', { ctrl: true }); await wait(20);
+  await g.key('ArrowRight'); await g.click('Discard');
+  assert.equal(g.shown, '2.jpg');
+  await g.mark();
+  await save.go();
+  assert.equal(g.shown, '2.jpg');
+  assert.equal(g.edits.marks.length, 1);
+});
+
+test('holding Ctrl+S saves once', async () => {
+  const on = {};
+  await open({ on });
+  const save = held(g.plain.save_image);
+  on.save_image = save.answer;
+  await g.mark();
+  for (let i = 0; i < 4; i++) await g.key('s', { ctrl: true });
+  await wait(20); await save.go();
+  assert.equal(save.asked, 1);
+  assert.equal(g.toast, 'Saved 1.jpg');
+});
+
+test('a pick that takes long to move leaves the picture on screen and its edits alone', async () => {
+  const on = {};
+  await open({ on, names: ['1.jpg', '2.jpg', '3.jpg', '4.jpg'], prefs: { culling: true, pickAction: 'move', pickFolder: 'E:\\Picks' } });
+  const move = held(g.plain.move_to_folder);
+  on.move_to_folder = move.answer;
+  await g.key('p');
+  await g.key('ArrowRight'); await g.key('ArrowRight');
+  assert.equal(g.shown, '3.jpg');
+  await g.key('c');
+  g.frame.onChange({ x: 0.1, y: 0.1, w: 0.5, h: 0.5 }); await wait(5);
+  await move.go();
+  assert.equal(g.strip, '2.jpg,3.jpg,4.jpg');
+  assert.equal(g.shown, '3.jpg');
+  assert.deepEqual(g.frame?.rect, { x: 0.1, y: 0.1, w: 0.5, h: 0.5 });
+});
+
+test('a folder that comes late asks before it drops what was drawn meanwhile', async () => {
+  const on = {};
+  await open({ on });
+  g.write('D:\\Slow\\9.jpg', '9.jpg');
+  const list = held(g.plain.list_folder);
+  on.list_folder = list.answer;
+  g.open = 'D:\\Slow\\9.jpg';
+  await g.key('o', { ctrl: true });
+  await g.mark();
+  await list.go();
+  assert.equal(g.shown, '1.jpg');
+  assert.match(g.dialog, /^Save changes to 1\.jpg/);
+  await g.click('Discard');
+  assert.equal(g.shown, '9.jpg');
+});
