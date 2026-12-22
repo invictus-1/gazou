@@ -264,14 +264,15 @@ struct Sort {
 #[tauri::command]
 async fn list_folder(app: AppHandle, path: String, sort: Option<Sort>) -> Result<Folder, String> {
     slow(move || {
-        let mut f = read_folder(&path, &sort.unwrap_or_default())?;
+        let dates = cache_dir(&app, "dates").ok();
+        let mut f = read_folder(&path, &sort.unwrap_or_default(), dates.as_deref())?;
         f.base = folderhost::base_for(&app, &f.folder);
         Ok(f)
     })
     .await
 }
 
-fn read_folder(path: &str, sort: &Sort) -> Result<Folder, String> {
+fn read_folder(path: &str, sort: &Sort, dates: Option<&Path>) -> Result<Folder, String> {
     let p = std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path));
     let (dir, target) = if p.is_dir() { (p.clone(), None) } else { (p.parent().map(Path::to_path_buf).ok_or("No folder")?, Some(p.clone())) };
     let mut files: Vec<Entry> = fs::read_dir(&dir)
@@ -301,18 +302,19 @@ fn read_folder(path: &str, sort: &Sort) -> Result<Folder, String> {
             })
         })
         .collect();
-    sort_files(&mut files, &dir, sort);
+    sort_files(&mut files, &dir, sort, dates);
     let index = target
         .and_then(|t| {
             // By name: every entry is in `dir`, and the full path may be spelt differently (/ or \).
-            let t = t.file_name()?.to_string_lossy().to_lowercase();
-            files.iter().position(|f| f.name.to_lowercase() == t)
+            // A folder can hold a.jpg and A.jpg.
+            let t = t.file_name()?.to_string_lossy();
+            files.iter().position(|f| f.name == t).or_else(|| files.iter().position(|f| f.name.to_lowercase() == t.to_lowercase()))
         })
         .unwrap_or(0);
     Ok(Folder { folder: dir.to_string_lossy().into_owned(), files, index, base: None })
 }
 
-fn sort_files(files: &mut [Entry], dir: &Path, sort: &Sort) {
+fn sort_files(files: &mut [Entry], dir: &Path, sort: &Sort, dates: Option<&Path>) {
     let by_name = |a: &Entry, b: &Entry| natord::compare_ignore_case(&a.name, &b.name);
     match sort.by.as_str() {
         "windows" => {
@@ -328,8 +330,8 @@ fn sort_files(files: &mut [Entry], dir: &Path, sort: &Sort) {
         "size" => files.sort_by(|a, b| a.size.cmp(&b.size).then_with(|| by_name(a, b))),
         "type" => files.sort_by(|a, b| ext_of(Path::new(&a.name)).cmp(&ext_of(Path::new(&b.name))).then_with(|| by_name(a, b))),
         "taken" => {
-            use rayon::prelude::*;
-            let keys: Vec<String> = files.par_iter().map(|f| trouble::inside(|| date_taken(Path::new(&f.path))).flatten().unwrap_or_else(|| exif_date(f.modified))).collect();
+            let taken = dates_taken(files, dir, dates);
+            let keys: Vec<String> = files.iter().zip(taken).map(|(f, t)| t.unwrap_or_else(|| exif_date(f.modified))).collect();
             let mut order: Vec<usize> = (0..files.len()).collect();
             order.sort_by(|&a, &b| keys[a].cmp(&keys[b]).then_with(|| by_name(&files[a], &files[b])));
             let sorted: Vec<Entry> = order.iter().map(|&i| Entry { ..files[i].clone() }).collect();
@@ -342,29 +344,92 @@ fn sort_files(files: &mut [Entry], dir: &Path, sort: &Sort) {
     }
 }
 
-/// "Date taken" as EXIF writes it ("2024:07:01 18:30:05"), which sorts as text.
-fn date_taken(p: &Path) -> Option<String> {
-    use std::io::Read;
-    // The EXIF block is near the start; reading a little avoids loading whole RAW files.
-    let mut head = Vec::with_capacity(512 * 1024);
-    let file = fs::File::open(p).ok()?;
-    if online_only(&file.metadata().ok()?) {
-        return None;
+/// Each file's date taken, read once: they're kept in a file for each folder in `dates`, as long as the picture's
+/// path, time and size stay the same.
+fn dates_taken(files: &[Entry], dir: &Path, dates: Option<&Path>) -> Vec<Option<String>> {
+    use rayon::prelude::*;
+    let keys: Vec<String> = files.iter().map(|f| key_of(&f.path, f.modified, f.size, "")).collect();
+    let list = dates.map(|d| d.join(format!("{}.txt", key_of(&dir.to_string_lossy(), 0, 0, ""))));
+    let text = list.as_deref().and_then(|l| fs::read_to_string(l).ok()).unwrap_or_default();
+    let known: std::collections::HashMap<&str, &str> = text.lines().filter_map(|l| l.split_once(' ')).collect();
+    let read = |f: &Entry| match trouble::inside(|| date_taken(Path::new(&f.path))) {
+        Some(Ok(date)) => (date, true),
+        _ => (None, false), // not now, but maybe next time
+    };
+    let all: Vec<(Option<String>, bool)> = files.par_iter().zip(&keys).map(|(f, k)| match known.get(k.as_str()) {
+        Some(date) => (Some(date.to_string()).filter(|d| !d.is_empty()), true),
+        None => read(f),
+    }).collect();
+    if let Some(list) = list {
+        let new: String = keys.iter().zip(&all).filter(|(_, (_, sure))| *sure).map(|(k, (date, _))| format!("{k} {}\n", date.as_deref().unwrap_or(""))).collect();
+        if new == text {
+            used(&list, DAY * 30);
+        } else {
+            let _ = write_cache(&list, new.as_bytes());
+        }
     }
-    file.take(512 * 1024).read_to_end(&mut head).ok()?;
-    let ex = exif::Reader::new().read_from_container(&mut Cursor::new(&head)).ok()?;
-    let f = ex.get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY).or_else(|| ex.get_field(exif::Tag::DateTime, exif::In::PRIMARY))?;
-    match &f.value {
-        exif::Value::Ascii(v) => v.first().map(|s| String::from_utf8_lossy(s).trim().to_string()).filter(|s| s.len() >= 10),
-        _ => None,
-    }
+    all.into_iter().map(|(date, _)| date).collect()
 }
 
-/// A modified time (ms since 1970, UTC) in the same form as an EXIF date.
+/// "Date taken" as EXIF writes it ("2024:07:01 18:30:05"), which sorts as text.
+/// An error if the file can't be read now.
+fn date_taken(p: &Path) -> std::io::Result<Option<String>> {
+    use std::io::Read;
+    let mut file = fs::File::open(p)?;
+    if online_only(&file.metadata()?) {
+        return Err(std::io::ErrorKind::Other.into());
+    }
+    // The EXIF block is near the start; reading a little avoids loading whole RAW files. In a JPEG it nearly
+    // always comes first.
+    let mut head = Vec::with_capacity(72 * 1024);
+    file.by_ref().take(72 * 1024).read_to_end(&mut head)?;
+    let jpeg = head.starts_with(&[0xFF, 0xD8]);
+    if !jpeg || metadata::exif_in_start(&head).is_err() {
+        file.take(440 * 1024).read_to_end(&mut head)?;
+    }
+    let ex = match jpeg {
+        true => metadata::jpeg_exif(&head).and_then(|b| exif::Reader::new().read_raw(b.to_vec()).ok()),
+        false => exif::Reader::new().read_from_container(&mut Cursor::new(&head)).ok(),
+    };
+    let find = |ex: exif::Exif| {
+        let f = ex.get_field(exif::Tag::DateTimeOriginal, exif::In::PRIMARY).or_else(|| ex.get_field(exif::Tag::DateTime, exif::In::PRIMARY))?;
+        match &f.value {
+            // Nothing but the date: 19 letters and digits at most.
+            exif::Value::Ascii(v) => v.first().map(|s| String::from_utf8_lossy(s).trim().chars().filter(|c| !c.is_control()).take(19).collect::<String>()).filter(|s| s.len() >= 10),
+            _ => None,
+        }
+    };
+    Ok(ex.and_then(find))
+}
+
+/// How far the clock here is ahead of UTC at that time (seconds since 1970), summer time included.
+#[cfg(windows)]
+fn clock_ahead(secs: i64) -> i64 {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime};
+    let utc = ((secs + 11_644_473_600) * 10_000_000) as u64;
+    let file = FILETIME { dwLowDateTime: utc as u32, dwHighDateTime: (utc >> 32) as u32 };
+    unsafe {
+        let (mut there, mut here, mut back): (SYSTEMTIME, SYSTEMTIME, FILETIME) = std::mem::zeroed();
+        if FileTimeToSystemTime(&file, &mut there) == 0 || SystemTimeToTzSpecificLocalTime(std::ptr::null(), &there, &mut here) == 0 || SystemTimeToFileTime(&here, &mut back) == 0 {
+            return 0;
+        }
+        let local = u64::from(back.dwHighDateTime) << 32 | u64::from(back.dwLowDateTime);
+        (local / 10_000_000) as i64 - (utc / 10_000_000) as i64
+    }
+}
+#[cfg(not(windows))]
+fn clock_ahead(_secs: i64) -> i64 {
+    0
+}
+
+/// A modified time (ms since 1970, UTC) in the same form as an EXIF date, which is in the time of the place.
 fn exif_date(ms: u64) -> String {
-    let secs = ms / 1000;
-    let days = (secs / 86400) as i64;
-    let (h, m, s) = ((secs % 86400) / 3600, (secs % 3600) / 60, secs % 60);
+    let utc = (ms / 1000) as i64;
+    let secs = utc + clock_ahead(utc);
+    let days = secs.div_euclid(86400);
+    let secs = secs.rem_euclid(86400);
+    let (h, m, s) = (secs / 3600, (secs % 3600) / 60, secs % 60);
     // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -463,10 +528,14 @@ fn cache_failed(e: std::io::Error) -> String {
 }
 
 fn cache_key(path: &str, meta: &fs::Metadata, extra: &str) -> String {
+    key_of(path, mtime_ms(meta), meta.len(), extra)
+}
+
+fn key_of(path: &str, modified: u64, size: u64, extra: &str) -> String {
     let mut h = DefaultHasher::new();
     path.to_lowercase().hash(&mut h);
-    mtime_ms(meta).hash(&mut h);
-    meta.len().hash(&mut h);
+    modified.hash(&mut h);
+    size.hash(&mut h);
     extra.hash(&mut h);
     format!("{:016x}", h.finish())
 }
@@ -583,13 +652,20 @@ fn glance(app: &AppHandle, path: &Path, meta: &fs::Metadata) -> Result<Picture, 
             return pixels::decode(&jpeg, pixels::GLANCED);
         }
     }
-    let bytes = read_image(&source)?;
     if is_jpeg(&ext_of(&source)) {
-        if let Some(img) = embedded_thumbnail(&bytes) {
+        // The small picture is near the start. Only without one is the whole photo read.
+        if let Some(img) = file_start(&source, 128 << 10).ok().and_then(|b| embedded_thumbnail(&b)) {
             return Ok(Picture { img, icc: None, exif: None, room: pixels::Room::take(0) });
         }
     }
-    pixels::decode(&bytes, pixels::GLANCED)
+    pixels::decode(&read_image(&source)?, pixels::GLANCED)
+}
+
+fn file_start(p: &Path, most: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut b = Vec::new();
+    fs::File::open(p)?.take(most).read_to_end(&mut b)?;
+    Ok(b)
 }
 
 /// Composites transparent pixels over the filmstrip's thumbnail grey so they don't turn black.
@@ -1471,7 +1547,7 @@ pub fn run() {
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(20)); // the photo comes first
                 update::clear_old_downloads();
-                for (sub, most, days) in [("converted", 1 << 30, 60), ("thumbs", 300 << 20, 180)] {
+                for (sub, most, days) in [("converted", 1 << 30, 60), ("thumbs", 300 << 20, 180), ("dates", 20 << 20, 180)] {
                     if let Ok(dir) = cache_dir(&app, sub) {
                         tidy(&dir, most, days);
                     }
@@ -1598,6 +1674,57 @@ mod tests {
         assert!(write_with(&f, b"new", true, None, |old, _, _| { fs::remove_file(old)?; Err(std::io::ErrorKind::NotFound.into()) }).is_err());
         assert!(!f.exists() && names().is_empty());
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// A JPEG taken at `date`, with `before` bytes of other notes in front of that.
+    fn taken(date: &str, before: usize) -> Vec<u8> {
+        let tiff = [&b"II*\0\x08\0\0\0\x01\0\x32\x01\x02\0\x14\0\0\0\x1a\0\0\0\0\0\0\0"[..], date.as_bytes(), &[0]].concat();
+        let part = |kind: u8, data: &[u8]| [&[0xFF, kind][..], &(data.len() as u16 + 2).to_be_bytes(), data].concat();
+        let mut b = vec![0xFF, 0xD8];
+        for _ in 0..before / 60_000 {
+            b.extend(part(0xE5, &vec![0; 60_000]));
+        }
+        b.extend(part(0xE1, &[b"Exif\0\0", &tiff[..]].concat()));
+        b.extend([0xFF, 0xD9]);
+        b
+    }
+
+    #[test]
+    fn pictures_are_in_order_of_the_clock_on_the_wall() {
+        let d = folder("clock");
+        let now = std::time::SystemTime::now();
+        let here = unsafe {
+            let t = windows::Win32::System::SystemInformation::GetLocalTime();
+            format!("{:04}:{:02}:{:02} {:02}:{:02}:{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+        };
+        fs::write(d.join("photo.jpg"), taken(&here, 0)).unwrap();
+        for (name, at) in [("before.png", now - Duration::from_secs(1800)), ("after.png", now + Duration::from_secs(1800))] {
+            fs::write(d.join(name), png_of(2, 2)).unwrap();
+            fs::File::options().write(true).open(d.join(name)).unwrap().set_modified(at).unwrap();
+        }
+        let f = read_folder(&d.to_string_lossy(), &Sort { by: "taken".into(), desc: false }, None).unwrap();
+        assert_eq!(f.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["before.png", "photo.jpg", "after.png"]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn dates_are_read_once_and_again_after_a_change() {
+        let (d, kept) = (folder("dates"), folder("dates-kept"));
+        let names = || read_folder(&d.to_string_lossy(), &Sort { by: "taken".into(), desc: false }, Some(&kept)).unwrap().files.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+        fs::write(d.join("a.jpg"), taken("2020:01:01 10:00:00", 0)).unwrap();
+        fs::write(d.join("b.jpg"), taken("2010:01:01 10:00:00", 200_000)).unwrap(); // notes in front
+        assert_eq!(names(), ["b.jpg", "a.jpg"]);
+        let list = fs::read_dir(&kept).unwrap().next().unwrap().unwrap().path();
+        // What is kept is used.
+        fs::write(&list, fs::read_to_string(&list).unwrap().replace("2010", "2030")).unwrap();
+        assert_eq!(names(), ["a.jpg", "b.jpg"]);
+        fs::write(d.join("b.jpg"), taken("2011:01:01 10:00:00", 0)).unwrap();
+        assert_eq!(names(), ["b.jpg", "a.jpg"]);
+        assert!(fs::read_to_string(&list).unwrap().lines().count() == 2);
+        // A damaged list is only a slow one.
+        fs::write(&list, [0xFF, 0, 1]).unwrap();
+        assert_eq!(names(), ["b.jpg", "a.jpg"]);
+        let _ = (fs::remove_dir_all(&d), fs::remove_dir_all(&kept));
     }
 
     /// A TIFF whose first list is empty but for a text of 1 MB, and whose second has one as its small picture's place.
