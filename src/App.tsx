@@ -6,7 +6,7 @@ import {
   api, baseName, serveFolder, canEdit, canRotateOnDisk, Damaged, dirName, Entry, errText, ext, fileUrl, Folder, formatBytes, formatDate, inDir, Info,
   Keep, needsConvert, RAW, Rating, Sort, viewUrl,
 } from './api';
-import { Adjust, Edits, encode, hasGeometry, isDirty, NO_EDITS, Rect, reframe, renderGeometry, rotateRect, saveableExt, turned } from './edit';
+import { Adjust, Edits, encode, hasGeometry, isDirty, NO_EDITS, Rect, reframe, renderGeometry, rotateRect, sameRect, saveableExt, turned, WHOLE } from './edit';
 import { geometryMatrix, Mark, Tool } from './marks';
 import { Stage, Shown, MIN_ZOOM, MAX_ZOOM } from './Stage';
 import { Filmstrip, releaseThumbs } from './Filmstrip';
@@ -137,7 +137,7 @@ export default function App() {
   const history = useRef<{ undo: Edits[]; redo: Edits[]; lastKey: string; lastAt: number }>({ undo: [], redo: [], lastKey: '', lastAt: 0 });
   const [working, setWorking] = useState<string | null>(null);
   const [cropMode, setCropMode] = useState(false);
-  const [cropRect, setCropRect] = useState<Rect>({ x: 0, y: 0, w: 1, h: 1 });
+  const [cropRect, setCropRect] = useState<Rect>(WHOLE);
   const [cropRatio, setCropRatio] = useState<Ratio>('free');
   const [saving, setSaving] = useState(false);
   // Markup: the tool in use (null: not drawing).
@@ -178,8 +178,11 @@ export default function App() {
   useEffect(() => { api.wantsSettings().then((y) => { if (y) setDialog({ kind: 'settings' }); }).catch(() => {}); }, []);
 
   const dirty = isDirty(edits);
-  const dirtyRef = useRef(false);
-  dirtyRef.current = dirty;
+  // A crop frame that was drawn but not confirmed is lost like any other edit. An untouched one isn't one.
+  const framed = cropMode && !sameRect(cropRect, edits.crop ?? WHOLE);
+  const unsaved = dirty || framed;
+  const unsavedRef = useRef(false);
+  unsavedRef.current = unsaved;
   const editing = dirty || cropMode;
   const editingRef = useRef(false);
   editingRef.current = editing;
@@ -356,11 +359,21 @@ export default function App() {
     } catch { /* the folder may be gone; keep what we have */ }
   }, [folder]);
   useEffect(() => { refreshList(); }, [prefs.sortBy, prefs.sortDesc]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** The order by date taken opens every file, so that list is only read again if a file came, went or changed. */
+  const refreshIfNew = useCallback(async () => {
+    if (!folder) return;
+    if (sortRef.current.by === 'taken') {
+      const now = await api.listFolder(folder, { by: 'name', desc: false }).catch(() => null);
+      const had = new Map(filesRef.current.map((f) => [f.path, f.stamp]));
+      if (!now || (now.files.length === had.size && now.files.every((f) => had.get(f.path) === f.stamp))) return;
+    }
+    refreshList();
+  }, [folder, refreshList]);
   // Back from another window (File Explorer, an editor): pick up new files and Explorer's order.
   useEffect(() => {
-    const un = getCurrentWindow().onFocusChanged(({ payload }) => { if (payload && sortRef.current.by !== 'taken') refreshList(); });
+    const un = getCurrentWindow().onFocusChanged(({ payload }) => { if (payload) refreshIfNew(); });
     return () => { un.then((f) => f()); };
-  }, [refreshList]);
+  }, [refreshIfNew]);
 
   const pickFile = useCallback(async () => {
     const p = await openDialog({ multiple: false, directory: false, filters: [{ name: 'Images', extensions: OPEN_EXTENSIONS }] });
@@ -564,9 +577,9 @@ export default function App() {
 
   /* ---------- navigation (asks first when there are unsaved edits) ---------- */
   const guard = useCallback((then: () => void) => {
-    if (dirty && current) setDialog({ kind: 'unsaved', path: current.path, then });
+    if (unsaved && current) setDialog({ kind: 'unsaved', path: current.path, then });
     else then();
-  }, [dirty, current]);
+  }, [unsaved, current]);
   guardRef.current = guard;
 
   /** Writes a waiting rotation, and forgets how it looked on screen. */
@@ -695,12 +708,11 @@ export default function App() {
     if (!canEdit(current.path)) { say("Cropping isn't available for this file type.", 'neutral', 'info'); return; }
     if (rotationBusy()) return;
     setPanel('edit'); setMarkTool(null);
-    setCropRect(edits.crop ?? { x: 0, y: 0, w: 1, h: 1 });
+    setCropRect(edits.crop ?? WHOLE);
     setCropMode(true); setZoom(null);
   };
   const applyCrop = () => {
-    const full = cropRect.x <= 0.0005 && cropRect.y <= 0.0005 && cropRect.w >= 0.999 && cropRect.h >= 0.999;
-    applyEdit((e) => ({ ...e, crop: full ? null : cropRect }), 'crop');
+    applyEdit((e) => ({ ...e, crop: sameRect(cropRect, WHOLE) ? null : cropRect }), 'crop');
     setCropMode(false); setZoom(null);
   };
   const setRatio = (r: Ratio) => { setCropRatio(r); setCropRect(centredRect(ratioValue(r), geomAspect())); };
@@ -1281,12 +1293,12 @@ export default function App() {
   useEffect(() => {
     const w = getCurrentWindow();
     const un = w.onCloseRequested(async (e) => {
-      if (!dirtyRef.current && !rotateTimer.current && !writes.current.running && !marksQueue.current.waiting) return;
+      if (!unsavedRef.current && !rotateTimer.current && !writes.current.running && !marksQueue.current.waiting) return;
       e.preventDefault();
       await flushRotation.current();
       if (!(await marksSavedRef.current('Close Gazou once more to leave all the same.'))) return;
-      if (!dirtyRef.current) { w.destroy(); return; }
-      setDialog({ kind: 'unsaved', path: closePath.current, then: () => { dirtyRef.current = false; w.destroy(); } });
+      if (!unsavedRef.current) { w.destroy(); return; }
+      setDialog({ kind: 'unsaved', path: closePath.current, then: () => { unsavedRef.current = false; w.destroy(); } });
     });
     return () => { un.then((f) => f()); };
   }, []);

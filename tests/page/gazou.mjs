@@ -131,7 +131,7 @@ export async function start({ names = ['1.jpg', '2.jpg', '3.jpg'], dir = DIR, pr
     get strip() { return page.find('Filmstrip')?.props.files.map((f) => f.name).join() ?? ''; },
     get toast() { return text(page.find('Toast')?.props.children); },
     get dialog() { const d = page.find('Dialog'); return d ? `${d.props.title} ${text(d.props.children)}` : ''; },
-    async click(label) { const b = all().find((e) => e.props?.onClick && text(e.props.children).trim() === label); if (!b) throw new Error(`no button "${label}"`); b.props.onClick(); await wait(5); },
+    async click(label) { const b = inside(page.find('Dialog') ?? app.tree).find((e) => e.props?.onClick && text(e.props.children).trim() === label); if (!b) throw new Error(`no button "${label}"`); b.props.onClick(); await wait(5); },
     async undoToast() { page.find('Toast').props.onAction(); await wait(5); },
     async menu(which, label) {
       all().find((e) => e.props?.label === which).props.onClick({ currentTarget: { getBoundingClientRect: () => ({ left: 0, right: 0, bottom: 0 }) } });

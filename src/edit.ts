@@ -14,6 +14,9 @@ export const hasAdjust = (a: Adjust) => a.b !== 0 || a.c !== 0 || a.s !== 0 || a
 export const hasGeometry = (e: Edits, withCrop = true) => e.turns % 4 !== 0 || e.flipH || e.flipV || (withCrop && !!e.crop);
 export const isDirty = (e: Edits) => hasGeometry(e) || hasAdjust(e.adj) || e.marks.length > 0;
 
+/** A crop frame around the whole picture. */
+export const WHOLE: Rect = { x: 0, y: 0, w: 1, h: 1 };
+export const sameRect = (a: Rect, b: Rect) => (['x', 'y', 'w', 'h'] as const).every((k) => Math.abs(a[k] - b[k]) <= 0.001);
 const rotateRectCW = (r: Rect): Rect => ({ x: 1 - (r.y + r.h), y: r.x, w: r.h, h: r.w });
 export const rotateRect = (r: Rect, turns: number) => {
   let out = r;

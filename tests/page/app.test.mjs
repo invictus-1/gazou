@@ -292,3 +292,34 @@ test('taking a turn back says which picture', async () => {
   assert.equal(g.files.get(at('1.jpg')).holds, '1.jpg turned1 turned3');
   assert.equal(g.toast, 'Turned 1.jpg back');
 });
+
+test('new pictures appear in a folder sorted by date taken', async () => {
+  await open({ prefs: { sortBy: 'taken' } });
+  const asked = () => g.calls.filter(([c, a]) => c === 'list_folder' && a.sort.by === 'taken').length;
+  const before = asked();
+  await g.event('tauri://focus'); await wait(20);
+  assert.equal(asked(), before, 'nothing new: no dates are read again');
+  g.write(at('4.jpg'), '4.jpg'); g.write(at('1.jpg'), 'changed elsewhere');
+  await g.event('tauri://focus'); await wait(20);
+  assert.equal(g.strip, '1.jpg,2.jpg,3.jpg,4.jpg');
+  assert.match(g.find('Stage').props.src, new RegExp(`v=${g.files.get(at('1.jpg')).modified}$`));
+});
+
+test('a crop frame that was drawn is asked about, an untouched one is not', async () => {
+  await open();
+  await g.key('c'); await g.key('ArrowRight');
+  assert.equal(g.shown, '2.jpg');
+  await g.key('c');
+  g.frame.onChange({ x: 0.1, y: 0.1, w: 0.5, h: 0.5 }); await wait(5);
+  await g.key('ArrowRight');
+  assert.equal(g.shown, '2.jpg');
+  assert.match(g.dialog, /^Save changes to 2\.jpg/);
+  await g.click('Save'); await wait(30);
+  assert.equal(g.shown, '3.jpg');
+  assert.ok(g.files.get(at('2.jpg')).holds.startsWith('image/jpeg'));
+});
+
+test('of two names that differ only in case, the one opened stays', async () => {
+  await open({ names: ['A.jpg', 'a.jpg', 'b.jpg'], launch: 1, early: true });
+  assert.equal(g.shown, 'a.jpg');
+});
