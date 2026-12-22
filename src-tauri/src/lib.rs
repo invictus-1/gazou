@@ -1667,7 +1667,7 @@ pub fn run() {
         })
         .on_window_event(|win, event| match event {
             tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => winstate::track(win),
-            tauri::WindowEvent::Destroyed => winstate::save(win.app_handle()),
+            tauri::WindowEvent::Destroyed | tauri::WindowEvent::Focused(false) => winstate::save(win.app_handle()),
             _ => {}
         })
         .invoke_handler(tauri::generate_handler![
