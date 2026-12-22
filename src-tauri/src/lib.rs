@@ -726,6 +726,10 @@ fn write_atomic(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> 
 }
 
 fn write_checked(path: &Path, bytes: &[u8], replace: bool, expected: Option<&str>) -> Result<(), String> {
+    write_with(path, bytes, replace, expected, swap)
+}
+
+fn write_with(path: &Path, bytes: &[u8], replace: bool, expected: Option<&str>, swap: impl Fn(&Path, &Path, &Path) -> std::io::Result<()>) -> Result<(), String> {
     use std::io::Write;
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     // Through a link, the real file is changed and the link stays.
@@ -733,6 +737,7 @@ fn write_checked(path: &Path, bytes: &[u8], replace: bool, expected: Option<&str
     let real = if linked { fs::canonicalize(path).map_err(|e| cant("save", e, path))? } else { path.to_path_buf() };
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = real.with_file_name(format!("~{}-{n}.gazou-tmp", std::process::id()));
+    let old = tmp.with_extension("gazou-old");
     // Don't clean up someone else's file on a name collision.
     let mut f = fs::File::create_new(&tmp).map_err(|e| cant("save", e, path))?;
     let write = || {
@@ -742,14 +747,32 @@ fn write_checked(path: &Path, bytes: &[u8], replace: bool, expected: Option<&str
         if expected.is_some_and(|s| !still_original(&real, s)) {
             return Err(std::io::Error::other("The picture changed or moved. Use Save as to keep your edits."));
         }
-        match real.try_exists()? {
-            true if swap(&real, &tmp) => Ok(()),
-            true if expected.is_some_and(|s| !still_original(&real, s)) => Err(std::io::Error::other("The picture changed. Use Save as.")),
-            false if replace => Err(std::io::ErrorKind::NotFound.into()),
-            _ => fs::rename(&tmp, &real),
+        if !real.try_exists()? {
+            return if replace { Err(std::io::ErrorKind::NotFound.into()) } else { fs::rename(&tmp, &real) };
         }
+        let Err(e) = swap(&real, &tmp, &old) else { return Ok(()) };
+        if real.try_exists()? {
+            return match expected.is_some_and(|s| !still_original(&real, s)) {
+                true => Err(std::io::Error::other("The picture changed. Use Save as.")),
+                false => fs::rename(&tmp, &real),
+            };
+        }
+        // Windows stopped halfway: the name is empty. The original goes back, or else the new one takes its place.
+        if old.exists() {
+            fs::rename(&old, &real)?;
+            return Err(e);
+        }
+        // Not Windows, someone deleted it.
+        if e.kind() == std::io::ErrorKind::NotFound { Err(e) } else { fs::rename(&tmp, &real) }
     };
     write().map_err(|e| {
+        // With nothing under the name, these may be all that's left of the picture.
+        let lost = !matches!(real.try_exists(), Ok(true)) && e.kind() != std::io::ErrorKind::NotFound;
+        if lost && (old.exists() || tmp.exists()) {
+            note(Problem::Save, &e);
+            let left = if old.exists() { &old } else { &tmp };
+            return format!("Can't save {}. Windows stopped halfway. The picture is now called {}, in the same folder.", name_of(path), name_of(left));
+        }
         let _ = fs::remove_file(&tmp);
         // Without Windows' number the file was moved or deleted meanwhile, which is no problem.
         if e.raw_os_error().is_some() {
@@ -759,23 +782,38 @@ fn write_checked(path: &Path, bytes: &[u8], replace: bool, expected: Option<&str
     })
 }
 
-/// Puts `new` in `old`'s place, keeping what Windows knows about `old`. Not every drive can.
+/// Puts `new` in `old`'s place, keeping what Windows knows about `old`. Not every drive can. If it stops halfway,
+/// the old one is at `aside`.
 #[cfg(windows)]
-fn swap(old: &Path, new: &Path) -> bool {
+fn swap(old: &Path, new: &Path, aside: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{ReplaceFileW, REPLACEFILE_IGNORE_ACL_ERRORS, REPLACEFILE_IGNORE_MERGE_ERRORS};
     let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
     let flags = REPLACEFILE_IGNORE_MERGE_ERRORS | REPLACEFILE_IGNORE_ACL_ERRORS;
-    unsafe { ReplaceFileW(wide(old).as_ptr(), wide(new).as_ptr(), std::ptr::null(), flags, std::ptr::null(), std::ptr::null()) != 0 }
+    if unsafe { ReplaceFileW(wide(old).as_ptr(), wide(new).as_ptr(), wide(aside).as_ptr(), flags, std::ptr::null(), std::ptr::null()) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // An antivirus may be looking at it just now.
+    for wait in [0, 20, 100, 400] {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        if fs::remove_file(aside).is_ok() {
+            break;
+        }
+    }
+    Ok(())
 }
 #[cfg(not(windows))]
-fn swap(_old: &Path, _new: &Path) -> bool {
-    false
+fn swap(_old: &Path, _new: &Path, _aside: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+fn name_of(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// "Can't open fox.png. …": what went wrong, in plain words. `what` is "open" or "save".
 fn cant(what: &str, e: std::io::Error, path: &Path) -> String {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = name_of(path);
     match e.kind() {
         std::io::ErrorKind::PermissionDenied if what == "save" => format!("Can't save {name}. The file is read-only or in use."),
         std::io::ErrorKind::PermissionDenied => format!("Can't open {name}. Windows didn't allow it, or another app is using it."),
@@ -1537,6 +1575,26 @@ mod tests {
         p.set_readonly(false);
         fs::set_permissions(&f, p).unwrap();
         assert_eq!(fs::read_dir(&d).unwrap().count(), 2);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_replacement_that_stops_halfway_leaves_a_picture() {
+        let d = folder("halfway");
+        let f = d.join("fox.png");
+        let names = || fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let failed = || std::io::Error::from_raw_os_error(1176);
+        // The old one is gone, the new one still under its own name.
+        fs::write(&f, b"old").unwrap();
+        let _ = write_with(&f, b"new", true, Some(&stamp(&fs::metadata(&f).unwrap())), |old, _, _| { fs::remove_file(old)?; Err(failed()) });
+        assert_eq!(fs::read(&f).unwrap(), b"new");
+        // The old one is under the name it was put aside with.
+        fs::write(&f, b"old").unwrap();
+        assert!(write_with(&f, b"new", true, None, |old, _, aside| { fs::rename(old, aside)?; Err(failed()) }).is_err());
+        assert_eq!((fs::read(&f).unwrap(), names()), (b"old".to_vec(), vec!["fox.png".to_string()]));
+        // Someone deleted it meanwhile: it isn't made again.
+        assert!(write_with(&f, b"new", true, None, |old, _, _| { fs::remove_file(old)?; Err(std::io::ErrorKind::NotFound.into()) }).is_err());
+        assert!(!f.exists() && names().is_empty());
         let _ = fs::remove_dir_all(&d);
     }
 
