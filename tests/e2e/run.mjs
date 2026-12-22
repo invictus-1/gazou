@@ -23,6 +23,8 @@ fs.mkdirSync(dir);
 for (const f of fs.readdirSync(path.join(here, '..', 'fixtures'))) {
   if (!f.endsWith('.py') && !f.endsWith('.md')) fs.copyFileSync(path.join(here, '..', 'fixtures', f), path.join(dir, f));
 }
+// A picture with a short video behind it, as phones make them. Its place in the list matters to the keys below.
+fs.writeFileSync(path.join(dir, '05-live.png'), Buffer.concat([fs.readFileSync(path.join(dir, '04-still.png')), Buffer.from('\0\0\0\x18ftypmp42 a made-up video')]));
 const has = (f) => fs.existsSync(path.join(dir, f));
 
 const app = spawn(exe, [path.join(dir, '01-photo.jpg')], {
@@ -281,6 +283,21 @@ try {
   await key('z', ['ctrl']);
   await until(async () => has('04-still.png'), 5000);
   check('Ctrl+Z moves the pick back', has('04-still.png') && !fs.existsSync(picked));
+
+  // Saving over a picture that would lose something asks first, and Cancel leaves it alone.
+  await open('05-live.png');
+  const live = () => fs.readFileSync(path.join(dir, '05-live.png'));
+  const before = live();
+  const dialog = () => ev("document.querySelector('[role=dialog]')?.textContent ?? ''");
+  const press = (name) => ev(`[...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent === '${name}')?.click(); 1`);
+  await key('h'); await wait(500);
+  await key('s', ['ctrl']);
+  check('asks before a save loses the video in a picture', !!(await until(async () => /Save over 05-live\.png\?.*short video/s.test(await dialog()))), await dialog());
+  await press('Cancel'); await wait(500);
+  check('Cancel leaves the picture as it was', live().equals(before));
+  await key('s', ['ctrl']); await until(dialog);
+  await press('Save over it');
+  check('Save over it saves', !!(await toastSays(/Saved 05-live/)) && !live().includes('ftyp'), await toast());
 
   if (clipboard) {
     // Paste: a copied picture opens as a new image.

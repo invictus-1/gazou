@@ -1977,6 +1977,14 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_pictures_are_saved_without_a_question() {
+        for name in ["01-photo.jpg", "02-photo.jpg", "03-photo.jpg", "04-still.png"] {
+            let f = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures").join(name);
+            assert_eq!(kept::lost(&ext_of(&f), &fs::read(&f).unwrap()), [""; 0], "{name}");
+        }
+    }
+
+    #[test]
     fn a_picture_with_the_wrong_ending_is_not_written_over() {
         let d = folder("wrong-ending");
         let jpeg = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/02-photo.jpg")).unwrap();
