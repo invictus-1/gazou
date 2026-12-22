@@ -44,12 +44,37 @@ pub struct Picture {
     pub room: Room,
 }
 
+/// What a PNG may unpack beside its pixels: its colour profile and texts. A small file can hold gigabytes of them.
+const BESIDE: u64 = 64 << 20;
+
+/// The PNG in an icon, if the picture that would be shown is one: the one with the most colours, then the largest.
+/// The icon decoder would unpack it without any limit.
+fn png_in_icon(b: &[u8]) -> Option<&[u8]> {
+    let two = |at: usize| Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?) as usize);
+    let side = |at: usize| b.get(at).map(|&n| if n == 0 { 256 } else { n as usize });
+    let score = |e: usize| Some((two(e + 6)?, side(e)? * side(e + 1)?));
+    if !b.starts_with(&[0, 0, 1, 0]) {
+        return None;
+    }
+    // Of two alike, the last in the list comes first there.
+    let mut entries = (0..two(4)?).map(|i| 6 + i * 16);
+    let mut best = entries.next_back()?;
+    for e in entries {
+        if score(e)? > score(best)? {
+            best = e;
+        }
+    }
+    let at = u32::from_le_bytes(b.get(best + 12..best + 16)?.try_into().ok()?) as usize;
+    b.get(at..).filter(|p| p.starts_with(b"\x89PNG\r\n\x1a\n"))
+}
+
 /// Decodes `bytes`, using at most `most` bytes of memory for the pixels.
 pub fn decode(bytes: &[u8], most: u64) -> Result<Picture, String> {
     let damaged = |e: image::ImageError| format!("Can't open this file. {e}");
+    let bytes = png_in_icon(bytes).unwrap_or(bytes);
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     let mut limits = image::Limits::default();
-    limits.max_alloc = Some(most);
+    limits.max_alloc = Some(if reader.format() == Some(image::ImageFormat::Png) { most.min(BESIDE) } else { most });
     reader.limits(limits);
     let mut d = reader.into_decoder().map_err(damaged)?;
     if d.total_bytes() > most {
@@ -160,6 +185,31 @@ mod tests {
             v.extend_from_slice(&[0; 4]);
         }
         v
+    }
+
+    #[test]
+    fn a_huge_profile_in_a_small_file_is_not_unpacked() {
+        let mut png = Vec::new();
+        let mut e = image::codecs::png::PngEncoder::new(&mut png);
+        e.set_icc_profile(vec![0; 100 << 20]).unwrap();
+        DynamicImage::new_rgba8(1, 1).write_with_encoder(e).unwrap();
+        assert!(png.len() < 1 << 20);
+        let ico = [&[0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 32, 0][..], &(png.len() as u32).to_le_bytes(), &22u32.to_le_bytes(), &png].concat();
+        for file in [png, ico] {
+            assert!(decode(&file, OPENED).map_or(true, |p| p.icc.is_none()));
+        }
+    }
+
+    #[test]
+    fn an_icon_shows_its_best_picture() {
+        let png = |w| { let mut v = Vec::new(); encode(&DynamicImage::new_rgba8(w, w), image::codecs::png::PngEncoder::new(&mut v), None, None).unwrap(); v };
+        let (a, b) = (png(16), png(32));
+        let entry = |w: u8, len: usize, at: usize| [&[w, w, 0, 0, 1, 0, 32, 0][..], &(len as u32).to_le_bytes(), &(at as u32).to_le_bytes()].concat();
+        let ico = [&[0, 0, 1, 0, 2, 0][..], &entry(32, b.len(), 38), &entry(16, a.len(), 38 + b.len()), &b, &a].concat();
+        assert_eq!(decode(&ico, OPENED).unwrap().img.width(), 32);
+        let mut old = Cursor::new(Vec::new());
+        DynamicImage::new_rgba8(20, 20).write_to(&mut old, image::ImageFormat::Ico).unwrap();
+        assert_eq!(decode(old.get_ref(), OPENED).unwrap().img.width(), 20);
     }
 
     #[test]

@@ -399,7 +399,8 @@ fn read_info(path: String) -> Result<Info, String> {
     let mut exif_rows = Vec::new();
     // Some formats are read whole.
     if let Some(file) = (meta.len() <= MAX_FILE).then(|| fs::File::open(&path).ok()).flatten() {
-        if let Ok(ex) = exif::Reader::new().read_from_container(&mut BufReader::new(file)) {
+        let ex = exif::Reader::new().read_from_container(&mut BufReader::new(file)).ok();
+        if let Some(ex) = ex.filter(|ex| !kept::huge_text(ex.buf())) {
             if let Some(v) = gps_text(&ex) {
                 exif_rows.push(("Location".into(), v));
             }
@@ -506,7 +507,8 @@ fn tidy(dir: &Path, most: u64, days: u32) {
 
 /// The small JPEG most cameras and phones embed in EXIF; far faster than decoding the full image.
 fn embedded_thumbnail(bytes: &[u8]) -> Option<DynamicImage> {
-    let ex = exif::Reader::new().read_from_container(&mut Cursor::new(bytes)).ok()?;
+    // Only from a real JPEG, whatever the file is called: there it's 64 KB at most.
+    let ex = exif::Reader::new().read_raw(metadata::jpeg_exif(bytes)?.to_vec()).ok()?;
     use exif::{In, Tag};
     let off = ex.get_field(Tag::JPEGInterchangeFormat, In::THUMBNAIL)?.value.get_uint(0)? as usize;
     let len = ex.get_field(Tag::JPEGInterchangeFormatLength, In::THUMBNAIL)?.value.get_uint(0)? as usize;
@@ -1595,6 +1597,28 @@ mod tests {
         // Someone deleted it meanwhile: it isn't made again.
         assert!(write_with(&f, b"new", true, None, |old, _, _| { fs::remove_file(old)?; Err(std::io::ErrorKind::NotFound.into()) }).is_err());
         assert!(!f.exists() && names().is_empty());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// A TIFF whose first list is empty but for a text of 1 MB, and whose second has one as its small picture's place.
+    fn with_long_text() -> Vec<u8> {
+        let entry = |tag: u16, kind: u16, many: u32, at: u32| [&tag.to_le_bytes()[..], &kind.to_le_bytes(), &many.to_le_bytes(), &at.to_le_bytes()].concat();
+        let mut b = [&b"II*\0\x08\0\0\0"[..], &1u16.to_le_bytes(), &entry(0x0110, 2, 1 << 20, 100), &26u32.to_le_bytes(), &1u16.to_le_bytes(), &entry(0x0201, 2, 1 << 20, 100), &[0; 4]].concat();
+        b.resize(100 + (1 << 20), 0);
+        b
+    }
+
+    #[test]
+    fn a_text_of_a_megabyte_is_not_read() {
+        let d = folder("long-text");
+        let bytes = with_long_text();
+        assert!(kept::huge_text(&bytes));
+        assert!(metadata::jpeg_exif(&bytes).is_none() && embedded_thumbnail(&bytes).is_none());
+        let f = d.join("a.tif");
+        fs::write(&f, &bytes).unwrap();
+        assert!(read_info(f.to_string_lossy().into_owned()).unwrap().exif.is_empty());
+        let photo = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/01-photo.jpg")).unwrap();
+        assert!(metadata::jpeg_exif(&photo).is_none_or(|e| !kept::huge_text(e)));
         let _ = fs::remove_dir_all(&d);
     }
 

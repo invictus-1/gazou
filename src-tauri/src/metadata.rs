@@ -212,25 +212,33 @@ pub fn more_than_one_page(file: &[u8]) -> bool {
 
 /// The EXIF block of a JPEG file (the TIFF data after "Exif\0\0"), if it has one.
 pub fn jpeg_exif(file: &[u8]) -> Option<&[u8]> {
-    if file.get(0..2)? != [0xFF, 0xD8] {
-        return None;
+    exif_in_start(file).ok().flatten()
+}
+
+/// The same from the start of a JPEG. An error if more of the file is needed to say.
+pub fn exif_in_start(file: &[u8]) -> Result<Option<&[u8]>, ()> {
+    if !file.starts_with(&[0xFF, 0xD8]) {
+        return Ok(None);
     }
     let mut pos = 2;
-    while pos + 4 <= file.len() && file[pos] == 0xFF {
+    while pos + 4 <= file.len() {
         let m = file[pos + 1];
-        if m == 0xDA || m == 0xD9 {
-            break;
+        if file[pos] != 0xFF || m == 0xDA || m == 0xD9 {
+            return Ok(None);
         }
         let len = u16::from_be_bytes([file[pos + 2], file[pos + 3]]) as usize;
-        if len < 2 || pos + 2 + len > file.len() {
-            return None;
+        if len < 2 {
+            return Ok(None);
+        }
+        if pos + 2 + len > file.len() {
+            break;
         }
         if m == 0xE1 && file.get(pos + 4..pos + 10) == Some(b"Exif\0\0") {
-            return file.get(pos + 10..pos + 2 + len);
+            return Ok(file.get(pos + 10..pos + 2 + len));
         }
         pos += 2 + len;
     }
-    None
+    Err(())
 }
 
 /// Photo information for a picture that was edited, as `carry` puts it into a JPEG. None if it can't be read.

@@ -323,7 +323,7 @@ fn webp_keep(old: &[u8], new: &[u8], width: u32, height: u32) -> Option<Vec<u8>>
 // ---- TIFF and BMP ----------------------------------------------------------------------
 
 /// A TIFF's first list: number, kind, how many, and where the value is.
-struct Tags<'a> {
+pub struct Tags<'a> {
     b: &'a [u8],
     le: bool,
     all: Vec<(u16, u16, u32, usize)>,
@@ -331,9 +331,11 @@ struct Tags<'a> {
 
 impl Tags<'_> {
     fn read(b: &[u8]) -> Option<Tags<'_>> {
-        let le = b.starts_with(b"II");
-        let mut t = Tags { b, le, all: vec![] };
-        let list = t.n32(4)? as usize;
+        let first = Tags { b, le: b.starts_with(b"II"), all: vec![] }.n32(4)?;
+        Tags::list(b, first as usize)
+    }
+    fn list(b: &[u8], list: usize) -> Option<Tags<'_>> {
+        let mut t = Tags { b, le: b.starts_with(b"II"), all: vec![] };
         for i in 0..t.n16(list)? as usize {
             let e = list + 2 + i * 12;
             let (kind, many) = (t.n16(e + 2)?, t.n32(e + 4)?);
@@ -360,6 +362,28 @@ impl Tags<'_> {
         let (x, y) = (both(282)?, both(283)?);
         (x == y).then_some((x.0, x.1, self.find(296, 3).map_or(Some(2), |at| self.n16(at))?))
     }
+}
+
+/// Does a text in this photo information claim more than any camera writes? Reading one takes 24 times its size.
+pub fn huge_text(b: &[u8]) -> bool {
+    let mut lists: Vec<usize> = Tags { b, le: b.starts_with(b"II"), all: vec![] }.n32(4).map(|n| n as usize).into_iter().collect();
+    let mut at = 0;
+    while let Some(&list) = lists.get(at) {
+        at += 1;
+        for (tag, kind, many, value) in Tags::list(b, list).map(|t| t.all).unwrap_or_default() {
+            if kind == 2 && many > 1 << 16 {
+                return true;
+            }
+            // The lists of the camera, the place, and one more.
+            if matches!(tag, 0x8769 | 0x8825 | 0xA005) {
+                lists.extend(Tags { b, le: b.starts_with(b"II"), all: vec![] }.n32(value).map(|n| n as usize));
+            }
+        }
+        if lists.len() > 16 {
+            return true;
+        }
+    }
+    false
 }
 
 fn tiff_lost(old: &[u8]) -> Vec<&'static str> {

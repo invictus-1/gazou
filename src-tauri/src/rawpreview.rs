@@ -72,7 +72,8 @@ fn jpegs(b: &[u8]) -> Vec<(u32, u32, Range<usize>)> {
     let mut at = 0;
     // A crafted file can have thousands of starts that each lead through the whole file.
     let mut wasted = 0;
-    while at + 3 <= b.len() && wasted <= b.len().saturating_mul(8) {
+    // Or as many whole ones of a few bytes. Real files have a handful.
+    while at + 3 <= b.len() && all.len() < 100 && wasted <= b.len().saturating_mul(8) {
         let Some(i) = b[at..].iter().position(|&x| x == 0xFF) else { break };
         let i = at + i;
         if b.get(i + 1) == Some(&0xD8) && b.get(i + 2) == Some(&0xFF) {
@@ -159,6 +160,14 @@ mod tests {
         v.extend_from_slice(&[1, 2, 0xFF, 0, 3, 0xFF, 0xD3, 4]); // data with a stuffed byte and a restart
         v.extend_from_slice(&[0xFF, 0xD9]);
         v
+    }
+
+    #[test]
+    fn thousands_of_tiny_previews_are_not_all_listed() {
+        let many = [0xFF, 0xD8, 0xFF, 0xC0, 0, 2, 0xFF, 0xD9].repeat(1000);
+        assert!(jpegs(&many).len() <= 100);
+        let many = [0xFF, 0xD8, 0xFF, 0xC0, 0, 8, 8, 0, 1, 0, 1, 1, 0xFF, 0xD9].repeat(1000);
+        assert_eq!(jpegs(&many).len(), 100);
     }
 
     #[test]
