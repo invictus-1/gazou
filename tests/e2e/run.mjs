@@ -283,6 +283,7 @@ try {
   await key('z', ['ctrl']);
   await until(async () => has('04-still.png'), 5000);
   check('Ctrl+Z moves the pick back', has('04-still.png') && !fs.existsSync(picked));
+  await until(async () => (await title()).includes('04-still')); // it is shown again, and only then does the next click count
 
   // Saving over a picture that would lose something asks first, and Cancel leaves it alone.
   await open('05-live.png');
@@ -292,7 +293,8 @@ try {
   const press = (name) => ev(`[...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent === '${name}')?.click(); 1`);
   await key('h'); await wait(500);
   await key('s', ['ctrl']);
-  check('asks before a save loses the video in a picture', !!(await until(async () => /Save over 05-live\.png\?.*short video/s.test(await dialog()))), await dialog());
+  check('asks before a save loses the video in a picture', !!(await until(async () => /Save over 05-live\.png\?.*short video/s.test(await dialog()))),
+    `${await dialog()} | ${await title()} | ${await toast()} | ${await ev("JSON.stringify({ focus: document.activeElement?.outerHTML.slice(0, 120), bar: document.querySelector('.gz-filetitle')?.parentElement?.textContent, img: [...document.querySelectorAll('.gz-stage img')].map((i) => [i.src.slice(-40), i.naturalWidth, i.className]) })")}`);
   await press('Cancel'); await wait(500);
   check('Cancel leaves the picture as it was', live().equals(before));
   await key('s', ['ctrl']); await until(dialog);
