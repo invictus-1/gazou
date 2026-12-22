@@ -275,3 +275,20 @@ test('a second window changes only the setting it was asked to', async () => {
   assert.deepEqual([now.markColor, now.autoSaveRotation], ['#0a84ff', false]);
   assert.equal(g.find('MarkupBar').props.color, '#0a84ff');
 });
+
+test('Ctrl+Z after a save leaves other pictures alone', async () => {
+  await open();
+  await g.key('r'); await wait(500);
+  await g.key('ArrowRight'); await g.mark(); await g.key('s', { ctrl: true }); await wait(30);
+  assert.equal(g.toast, 'Saved 2.jpg');
+  await g.key('z', { ctrl: true }); await wait(20);
+  assert.equal(g.files.get(at('1.jpg')).holds, '1.jpg turned1');
+});
+
+test('taking a turn back says which picture', async () => {
+  await open();
+  await g.key('r'); await wait(500);
+  await g.key('ArrowRight'); await g.key('z', { ctrl: true }); await wait(20);
+  assert.equal(g.files.get(at('1.jpg')).holds, '1.jpg turned1 turned3');
+  assert.equal(g.toast, 'Turned 1.jpg back');
+});

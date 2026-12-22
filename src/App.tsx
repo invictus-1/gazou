@@ -617,7 +617,7 @@ export default function App() {
     try {
       const saved = await writeRotation(p, t);
       setVisualTurns((x) => (x?.path === p ? { ...x, baked: upTo, awaiting: saved.modified } : x));
-      say('Rotated and saved', 'success', 'check', () => { writeRotation(p, 4 - t).catch((e) => say(errText(e), 'danger')); });
+      say('Rotated and saved', 'success', 'check', () => { writeRotation(p, 4 - t).then(() => say(`Turned ${baseName(p)} back`, 'success', 'check'), (e) => say(errText(e), 'danger')); });
     } catch (e) {
       setVisualTurns((x) => (x?.path === p ? null : x));
       say(errText(e), 'danger');
@@ -750,6 +750,8 @@ export default function App() {
         const bytes = await encode(o.el, edits, toExt);
         const saved = newVersion(to, await api.saveImage(to, bytes, current));
         changes.current++;
+        // The next Ctrl+Z is meant for what was just saved, not for an older turn or delete of another picture.
+        lastUndo.current = null;
         const here = pathRef.current === current.path;
         const all = here && JSON.stringify(savedRef.current()) === JSON.stringify(edits);
         if (!target || to.toLowerCase() === current.path.toLowerCase()) {
