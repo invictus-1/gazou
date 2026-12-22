@@ -227,3 +227,29 @@ test('a picture turned right after opening keeps its turn when the folder arrive
   assert.equal(g.find('Filmstrip').props.files[0].stamp, g.stamp(at('1.jpg')));
   assert.equal(g.find('Stage').props.turns, 0);
 });
+
+test('of two pictures asked for, the last one stays', async () => {
+  const on = {};
+  await open({ on });
+  g.write('N:\\Slow\\a.jpg', 'a'); g.write('D:\\Here\\b.jpg', 'b');
+  const slow = held(g.plain.list_folder);
+  on.list_folder = (a) => (a.path.startsWith('N:') ? slow.answer(a) : g.plain.list_folder(a));
+  g.open = 'N:\\Slow\\a.jpg'; await g.key('o', { ctrl: true });
+  g.open = 'D:\\Here\\b.jpg'; await g.key('o', { ctrl: true });
+  assert.equal(g.shown, 'b.jpg');
+  await slow.go();
+  assert.equal(g.shown, 'b.jpg');
+});
+
+test('a picture opened while the first one still loads is shown', async () => {
+  let fail;
+  const gate = new Promise((_, no) => { fail = () => no('gone'); });
+  await open({ on: { list_folder: (a, _, plain) => (a.path.startsWith('C:') ? gate : plain.list_folder(a)) } });
+  g.write('D:\\Here\\b.jpg', 'b');
+  g.open = 'D:\\Here\\b.jpg'; await g.key('o', { ctrl: true });
+  assert.ok(g.find('Stage'), 'not "Opening…" any more');
+  assert.equal(g.shown, 'b.jpg');
+  fail(); await wait(20);
+  assert.equal(g.shown, 'b.jpg');
+  assert.equal(g.toast, '');
+});

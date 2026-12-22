@@ -186,6 +186,8 @@ export default function App() {
   const shownRef = useRef({ filter, curPath, files });
   shownRef.current = { filter, curPath, files };
   const path = current?.path ?? '';
+  const pastedRef = useRef('');
+  pastedRef.current = paths.pasted;
   const isPasted = (p: string) => !!paths.pasted && dirKey(dirName(p)) === dirKey(paths.pasted);
 
   /* ---------- toasts ---------- */
@@ -294,15 +296,19 @@ export default function App() {
     return () => { un.then((f) => f()); };
   }, [readMarks]);
 
+  // A slow drive may answer after something else was opened. Only what was asked for last is shown.
+  const opens = useRef(0);
   const openFolder = useCallback(async (listing: Promise<Folder | null>) => {
+    const n = ++opens.current;
     try {
       const f = await listing;
-      if (!f) return;
+      if (!f || n !== opens.current) return;
       if (!f.files.length) { say('No images in that folder.', 'danger'); return; }
       // Asked here again: a slow drive leaves time to begin an edit meanwhile.
       guardRef.current(() => {
         leaveImage();
         serveFolder(f);
+        setLoading(false);
         setAllFiles(f.files); setCurPath(f.files[f.index].path); setFolder(f.folder); setFilter('all');
         openedFolder.current = f.folder;
         setZoom(null); setEdits(NO_EDITS); setCropMode(false); setMarkTool(null); setCompare(null); setMenu(null);
@@ -310,15 +316,15 @@ export default function App() {
         setRatings({});
         readMarks();
         // The Pasted working folder isn't worth listing under Recent.
-        if (!paths.pasted || dirKey(f.folder) !== dirKey(paths.pasted)) {
+        if (!pastedRef.current || dirKey(f.folder) !== dirKey(pastedRef.current)) {
           const r = [f.folder, ...ls.get<string[]>('recent', []).filter((x) => x.toLowerCase() !== f.folder.toLowerCase())].slice(0, 5);
           ls.set('recent', r); setRecent(r);
         }
       });
     } catch (e) {
-      say(errText(e), 'danger');
+      if (n === opens.current) say(errText(e), 'danger');
     }
-  }, [say, paths.pasted]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [say]); // eslint-disable-line react-hooks/exhaustive-deps
   const openPath = useCallback((p: string) => openFolder(api.listFolder(p, sortRef.current)), [openFolder]);
 
   const takeList = (f: Folder) => {
