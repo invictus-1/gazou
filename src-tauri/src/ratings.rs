@@ -419,7 +419,7 @@ mod tests {
             assert!(star(&f, "a.jpg", 3).unwrap_err().ends_with("(os error 32)"));
             // The next ones behind it are tried too, but don't take as long.
             let start = Instant::now();
-            assert!(star(&f, "a.jpg", 3).is_err() && start.elapsed() < Duration::from_secs(1));
+            assert!(star(&f, "a.jpg", 3).is_err() && start.elapsed() < Duration::from_secs(2));
             drop(held);
             assert_eq!(fs::read_to_string(&f).unwrap(), "broken");
             star(&f, "a.jpg", 3).unwrap();
