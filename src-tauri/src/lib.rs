@@ -314,16 +314,21 @@ fn read_folder(path: &str, sort: &Sort, dates: Option<&Path>) -> Result<Folder, 
     Ok(Folder { folder: dir.to_string_lossy().into_owned(), files, index, base: None })
 }
 
+/// The files in this order of names. Those it hasn't got (just added) go last, by name.
+fn as_listed(files: &mut [Entry], order: Vec<String>) {
+    let pos: std::collections::HashMap<String, usize> = order.into_iter().enumerate().map(|(i, n)| (n.to_lowercase(), i)).collect();
+    let mut placed: Vec<(usize, Entry)> = files.iter().map(|f| (pos.get(&f.name.to_lowercase()).copied().unwrap_or(usize::MAX), f.clone())).collect();
+    placed.sort_by(|(i, a), (j, b)| i.cmp(j).then_with(|| shellorder::explorer_cmp(&a.name, &b.name)));
+    for (f, (_, p)) in files.iter_mut().zip(placed) {
+        *f = p;
+    }
+}
+
 fn sort_files(files: &mut [Entry], dir: &Path, sort: &Sort, dates: Option<&Path>) {
     let by_name = |a: &Entry, b: &Entry| natord::compare_ignore_case(&a.name, &b.name);
     match sort.by.as_str() {
         "windows" => {
-            files.sort_by(|a, b| shellorder::explorer_cmp(&a.name, &b.name));
-            if let Some(order) = shellorder::explorer_order(&dir.to_string_lossy()) {
-                let pos: std::collections::HashMap<String, usize> = order.into_iter().enumerate().map(|(i, n)| (n.to_lowercase(), i)).collect();
-                // Files Explorer hasn't listed yet (just added) go last, by name.
-                files.sort_by_key(|f| pos.get(&f.name.to_lowercase()).copied().unwrap_or(usize::MAX));
-            }
+            as_listed(files, shellorder::explorer_order(&dir.to_string_lossy()).unwrap_or_default());
             return; // already in the order Explorer shows, whichever way that is
         }
         "modified" => files.sort_by(|a, b| a.modified.cmp(&b.modified).then_with(|| by_name(a, b))),
@@ -1725,6 +1730,21 @@ mod tests {
         fs::write(&list, [0xFF, 0, 1]).unwrap();
         assert_eq!(names(), ["b.jpg", "a.jpg"]);
         let _ = (fs::remove_dir_all(&d), fs::remove_dir_all(&kept));
+    }
+
+    #[test]
+    fn files_explorer_has_not_listed_go_last_by_name() {
+        let d = folder("listed");
+        for n in ["a10.png", "a2.png", "B.png", "c.png"] {
+            fs::write(d.join(n), b"").unwrap();
+        }
+        let mut files = read_folder(&d.to_string_lossy(), &Sort { by: "name".into(), desc: false }, None).unwrap().files;
+        let names = |files: &[Entry]| files.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(" ");
+        as_listed(&mut files, vec!["c.png".into(), "gone.png".into(), "b.png".into()]);
+        assert_eq!(names(&files), "c.png B.png a2.png a10.png");
+        as_listed(&mut files, vec![]);
+        assert_eq!(names(&files), "a2.png a10.png B.png c.png");
+        let _ = fs::remove_dir_all(&d);
     }
 
     /// A TIFF whose first list is empty but for a text of 1 MB, and whose second has one as its small picture's place.
