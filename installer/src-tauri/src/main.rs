@@ -480,10 +480,36 @@ extern "system" {
     fn SetDefaultDllDirectories(flags: u32) -> i32;
 }
 
+fn is_silent(mut args: impl Iterator<Item = String>) -> bool {
+    args.any(|a| matches!(a.as_str(), "--silent" | "/S" | "/silent"))
+}
+
+/// Chosen "Run as administrator": whether to say so, and the exit code. A silent call only gets the code.
+fn refusal(raised: bool, silent: bool) -> Option<(bool, i32)> {
+    raised.then_some((!silent, i32::from(silent)))
+}
+
+#[test]
+fn run_as_administrator_is_refused() {
+    let args = |a: &[&str]| is_silent(a.iter().map(|s| s.to_string()));
+    assert!(args(&["Gazou-Setup.exe", "--silent"]) && args(&["x", "--uninstall", "/S"]) && !args(&["x", "--update"]));
+    assert_eq!((refusal(true, false), refusal(true, true)), (Some((true, 0)), Some((false, 1))));
+    assert_eq!((refusal(false, false), refusal(false, true)), (None, None));
+}
+
 fn main() {
     // A setup runs from Downloads, where anything can lie next to it. Windows parts only come from Windows.
     const SYSTEM32: u32 = 0x800;
     unsafe { SetDefaultDllDirectories(SYSTEM32) };
+    let silent = is_silent(std::env::args());
+    // Everything here is this user's own: files, registrations and shortcuts, all where any of their programs can
+    // write. An administrator's rights would let such a program reach further.
+    if let Some((told, code)) = refusal(forget::raised(), silent) {
+        if told {
+            webview2::normal_start();
+        }
+        std::process::exit(code);
+    }
     let me = std::env::current_exe().ok();
     let named_uninstaller = me.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().eq_ignore_ascii_case(UNINSTALLER)).unwrap_or(false);
     let has = |flag: &str| std::env::args().any(|a| a == flag);
@@ -495,7 +521,6 @@ fn main() {
         Mode::Install
     };
 
-    let silent = has("--silent") || has("/S") || has("/silent");
     // Removing the app silently needs no window, so it doesn't need WebView2 either.
     if !(silent && matches!(mode, Mode::Uninstall)) && !webview2::ensure("Gazou Setup", silent) && !silent {
         std::process::exit(1);

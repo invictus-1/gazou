@@ -1606,8 +1606,25 @@ fn wallpaper(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The same words as in Seikatsu and in Gazou's setup.
+fn normal_start() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION};
+        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let text = wide("Close this window and open Gazou normally, without Run as administrator. This also applies to setup and removal.");
+        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), wide("Gazou").as_ptr(), MB_ICONINFORMATION) };
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Gazou works with this user's own files. With an administrator's rights, any program of theirs could use it to
+    // reach further than it may itself.
+    if trouble::raised() {
+        normal_start();
+        return;
+    }
     leave_folder();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
