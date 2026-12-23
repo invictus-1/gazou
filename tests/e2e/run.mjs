@@ -1,7 +1,9 @@
 // End-to-end checks of a built Gazou: starts it on a copy of tests/fixtures, drives it through
 // WebView2's DevTools protocol (keys, mouse, reading the page) and reports each check.
 //
-//   node tests/e2e/run.mjs path\to\gazou.exe
+//   node tests/e2e/run.mjs path\to\gazou.exe [view | hands]
+//
+// hands: what takes the clipboard and the Recycle Bin. view: everything else. Without a name both.
 //
 // The app runs with its own WebView2 profile and data folder in a temporary directory, so the
 // settings and ratings of an installed Gazou aren't touched. Checks that write to the clipboard
@@ -16,6 +18,7 @@ const exe = path.resolve(process.argv[2] ?? 'src-tauri/target/release/gazou.exe'
 const here = path.dirname(fileURLToPath(import.meta.url));
 const port = 9400 + Math.floor(Math.random() * 400);
 const clipboard = process.env.GAZOU_E2E_CLIPBOARD === '1';
+const only = process.argv[3], part = (p) => !only || only === p;
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'gazou-e2e-'));
 const dir = path.join(tmp, 'photos');
@@ -116,6 +119,7 @@ try {
   await until(async () => (await film()).split(',').length >= 3, 8000);
   check('lists the folder by name when no Explorer window shows it', (await film()).startsWith('01-photo.jpg,02-photo.jpg,03-photo.jpg'), await film());
 
+  if (part('view')) {
   await ev("location.href = 'https://example.com/'; 1");
   await wait(1500);
   check('refuses to navigate away from Gazou', (await ev('location.host')) === 'tauri.localhost', await ev('location.href'));
@@ -159,6 +163,9 @@ try {
     }
   }
 
+  }
+  const panes = () => ev("[...document.querySelectorAll('.app-compare-name')].map(n => n.textContent).join(',')");
+
   // Pick and reject start switched off; P offers to turn them on.
   await key('Home'); await wait(600);
   check('pick and reject start hidden', !(await ev("!!document.querySelector('.app-rating')")));
@@ -167,6 +174,7 @@ try {
   await ev("[...document.querySelectorAll('.app-toast button')].find(b => b.textContent === 'Turn on').click(); 1"); await wait(400);
   check('Turn on shows the pick and reject buttons', !!(await ev("!!document.querySelector('.app-rating')")));
 
+  if (part('view')) {
   // Pick moves on; a filter shows only picks.
   await key('p'); await wait(600);
   check('Pick marks the image and moves on', (await title()).includes('02-photo'), await title());
@@ -179,6 +187,8 @@ try {
   await ev("[...document.querySelectorAll('.gz-menu-item')].find(b => b.textContent.startsWith('All images')).click(); 1"); await wait(600);
   await key('5', ['ctrl']); await wait(300);
   check('Ctrl+5 gives five stars', (await ev("document.querySelectorAll('.app-star.is-on').length")) === 5);
+
+  }
 
   // Markup: a rectangle, then undo.
   await key('Home'); await wait(800);
@@ -201,6 +211,7 @@ try {
   }
   await key('z', ['ctrl']); await wait(200);
   check('Ctrl+Z removes the last mark', (await ev("document.querySelectorAll('.app-marks-svg text').length")) === 0);
+  if (part('view')) {
   // Saving keeps the photo's EXIF (camera, GPS) with the orientation reset.
   await key('Escape'); await wait(200);
   await key('s', ['ctrl']);
@@ -244,12 +255,20 @@ try {
 
   // Compare: two panes, the right one follows ← →.
   await key('s'); await wait(800);
-  const panes = () => ev("[...document.querySelectorAll('.app-compare-name')].map(n => n.textContent).join(',')");
   check('S compares side by side', (await panes()) === '01-photo.jpg,02-photo.jpg', await panes());
   await key('ArrowRight'); await wait(600);
   check('← → change the right side', (await panes()) === '01-photo.jpg,03-photo.jpg', await panes());
   await key('Escape'); await wait(400);
+  } else {
+    // Back to a picture without marks, and on to the third, where comparing would have ended.
+    await key('z', ['ctrl']); await until(async () => (await ev("document.querySelectorAll('.app-marks-svg g[data-mark]').length")) === 0);
+    await key('Escape'); await wait(200);
+    await ev("[...document.querySelectorAll('.gz-film .gz-thumb')].find(b => b.title === '03-photo.jpg').click(); 1"); await until(async () => (await title()).includes('03-photo')); await wait(500);
+  }
 
+  const open = async (name) => { await ev(`[...document.querySelectorAll('.gz-film .gz-thumb')].find(b => b.title === '${name}')?.click(); 1`); await until(async () => (await title()).includes(name)); await wait(300); };
+
+  if (part('hands')) {
   // Reject, then move rejects to the Recycle Bin, then undo.
   await key('x'); await wait(500);
   await ev("document.querySelector('[aria-label=\"Sort and filter\"]').click(); 1"); await wait(300);
@@ -263,7 +282,6 @@ try {
 
   // Settings: Reject sends straight to the Recycle Bin, Pick moves into a "Picks" folder.
   const setSelect = (label, value) => ev(`(() => { const s = document.querySelector('select[aria-label="${label}"]'); if (!s) return ''; const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; set.call(s, '${value}'); s.dispatchEvent(new Event('change', { bubbles: true })); return s.value; })()`);
-  const open = async (name) => { await ev(`[...document.querySelectorAll('.gz-film .gz-thumb')].find(b => b.title === '${name}')?.click(); 1`); await until(async () => (await title()).includes(name)); await wait(300); };
   await key(',', ['ctrl']); await wait(500);
   const chosen = [await setSelect('When you reject', 'recycle'), await setSelect('When you pick', 'move')].join();
   check('Settings choose what Pick and Reject do', chosen === 'recycle,move', chosen);
@@ -285,6 +303,9 @@ try {
   check('Ctrl+Z moves the pick back', has('04-still.png') && !fs.existsSync(picked));
   await until(async () => (await title()).includes('04-still')); // it is shown again, and only then does the next click count
 
+  }
+
+  if (part('view')) {
   // Saving over a picture that would lose something asks first, and Cancel leaves it alone.
   await open('05-live.png');
   const live = () => fs.readFileSync(path.join(dir, '05-live.png'));
@@ -301,9 +322,11 @@ try {
   await press('Save over it');
   check('Save over it saves', !!(await toastSays(/Saved 05-live/)) && !live().includes('ftyp'), await toast());
 
-  if (clipboard) {
+  }
+
+  if (clipboard && part('hands')) {
     // Paste: a copied picture opens as a new image.
-    execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile('${path.join(dir, '04-still.png').replace(/'/g, "''")}'))`]);
+    execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms, System.Drawing; [System.Windows.Forms.Clipboard]::SetImage([System.Drawing.Image]::FromFile('${path.join(dir, '04-still.png').replace(/'/g, "''")}'))`]);
     await key('v', ['ctrl']);
     check('Ctrl+V opens a copied picture', /^Pasted /.test(await until(async () => ((await title()).startsWith('Pasted ') ? await title() : ''), 6000)), await title());
   }
