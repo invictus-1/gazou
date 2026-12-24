@@ -1,0 +1,31 @@
+/* What the languages need: Chinese, Japanese and Korean have their own fonts (their letters share numbers but look
+   different), and German, Spanish and Russian are longer than English. */
+:root:lang(zh) { --font-sans: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, "Microsoft YaHei UI", ui-monospace, monospace; }
+:root:lang(ja) { --font-sans: "Yu Gothic UI", "Meiryo UI", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, "Yu Gothic UI", ui-monospace, monospace; }
+:root:lang(ko) { --font-sans: "Malgun Gothic", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, "Malgun Gothic", ui-monospace, monospace; }
+/* Korean breaks between words, not inside them. */
+:root:lang(ko) body { word-break: keep-all; overflow-wrap: anywhere; }
+
+/* What a button says stays on one line; where there is no room, the next button goes below. */
+.gz-btn, .gz-seg button, .gz-toast-action, .gz-menu-item, .gz-slider-label, .app-select, .app-link { white-space: nowrap; }
+.app-dialog-actions, .gz-panel-foot { flex-wrap: wrap; }
+.gz-btn { flex-shrink: 0; }
+
+:root:not(:lang(en)) { --size-panel: 304px; }
+:root:lang(de), :root:lang(es), :root:lang(ru) { --size-panel: 356px; }
+:root:not(:lang(en)) .app-dialog { width: 480px; }
+/* A setting's control goes below its text when both don't fit beside each other. */
+:root:not(:lang(en)) :is(.app-settings, .app-set-section) { grid-template-columns: minmax(0, 1fr); }
+:root:not(:lang(en)) .app-set-row { flex-wrap: wrap; row-gap: 6px; }
+:root:not(:lang(en)) .app-set-text { flex: 1 1 190px; }
+:root:not(:lang(en)) .app-set-control { margin-left: auto; }
+:root:not(:lang(en)) .app-dialog:has(.app-keys) { width: 640px; }
+:root:not(:lang(en)) .app-dialog:has(.app-export) { width: 560px; }
+:is(:root:lang(de), :root:lang(es), :root:lang(ru)) .app-dialog:has(.app-export) { width: 600px; }
+:root:not(:lang(en)) .app-dialog:has(.app-problems) { width: 680px; }
+:is(:root:lang(de), :root:lang(es), :root:lang(ru)) .gz-meta { grid-template-columns: 112px 1fr; }
+/* The close button of a panel is at the window's edge, so its tooltip grows to the left. */
+.gz-panel-head .gz-iconbtn .gz-tip { left: auto; right: 0; transform: none; }

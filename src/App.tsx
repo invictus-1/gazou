@@ -94,6 +94,14 @@ const ls = {
 const damagedKey = (d: Damaged) => `${d.written} ${baseName(d.path)}`;
 const dirKey = (d: string) => d.replace(/[\\/]+$/, '').toLowerCase();
 
+/** Moves a menu back into the window: how wide and tall it is depends on the language. */
+function keepInside(el: HTMLElement | null) {
+  if (!el) return;
+  const r = el.getBoundingClientRect(), over = (end: number, room: number) => Math.max(0, end - (room - 8));
+  if (over(r.right, window.innerWidth)) el.style.left = `${Math.max(8, r.left - over(r.right, window.innerWidth))}px`;
+  if (over(r.bottom, window.innerHeight)) el.style.top = `${Math.max(8, r.top - over(r.bottom, window.innerHeight))}px`;
+}
+
 export default function App() {
   const [prefs, setPrefsState] = useState<Prefs>(loadPrefs);
   const setPrefs = (u: Prefs | ((p: Prefs) => Prefs)) => setPrefsState((old) => { const n = typeof u === 'function' ? u(old) : u; savePrefs(old, n); return n; });
@@ -1581,7 +1589,7 @@ export default function App() {
             onAction={() => { if (toast.undo) toast.undo(); else toast.action?.run(); setToast(null); }} onClose={() => setToast(null)}>{toast.text}</Toast>
         </div>
       )}
-      {menu && <div className="app-menu" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
+      {menu && <div className="app-menu" ref={(el) => keepInside(el)} style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
         <ContextMenu items={menu.items} onDone={() => setMenu(null)} />
       </div>}
       {tellDamaged && <DamagedDialog files={damaged} onRead={toldDamaged} onError={(e) => say(errText(e), 'danger')} />}

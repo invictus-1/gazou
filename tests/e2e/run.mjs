@@ -322,6 +322,34 @@ try {
   await press('Save over it');
   check('Save over it saves', !!(await toastSays(/Saved 05-live/)) && !live().includes('ftyp'), await toast());
 
+  // A start of its own in each language: what the page and Gazou's Rust half say, and that a choice is kept.
+  const start = async (lang, ask) => {
+    const at = port + 500, home = path.join(tmp, 'languages');
+    const one = spawn(exe, [path.join(dir, '01-photo.jpg')], { stdio: 'ignore', env: { ...process.env, GAZOU_E2E_DEBUG_PORT: String(at), GAZOU_E2E_LANG: lang, WEBVIEW2_USER_DATA_FOLDER: path.join(home, 'webview'), GAZOU_DATA_DIR: path.join(home, 'data') } });
+    try {
+      const there = await until(async () => { try { return (await (await fetch(`http://127.0.0.1:${at}/json`)).json()).find((t) => t.type === 'page' && t.url.includes('tauri.localhost')); } catch { return null; } }, 60000);
+      const s = new WebSocket(there.webSocketDebuggerUrl);
+      await new Promise((r, j) => { s.addEventListener('open', r); s.addEventListener('error', j); });
+      const say = (expression) => new Promise((r) => { s.addEventListener('message', (m) => r(JSON.parse(m.data).result?.result?.value), { once: true }); s.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } })); });
+      await until(() => say("!!document.querySelector('.gz-iconbtn')"), 30000);
+      const got = await say(ask);
+      s.close();
+      return got;
+    } finally {
+      const gone = new Promise((r) => one.on('exit', r)); one.kill(); await gone; await wait(700); // WebView2 lets go of its folder a moment later
+    }
+  };
+  const SAYS = "(async () => { const said = await window.__TAURI_INTERNALS__.invoke('move_to_folder', { path: 'Z:/none/none.png', folder: 'none' }).then(() => '', String); return [document.documentElement.lang, [...document.querySelectorAll('[aria-label]')].map((e) => e.getAttribute('aria-label')).join('|'), said].join('\\n'); })()";
+  const words = (l, half) => JSON.parse(fs.readFileSync(path.join(here, '../..', half, 'lang', `${l}.json`), 'utf8'));
+  for (const l of ['de', 'es', 'ru', 'zh', 'ja', 'ko']) {
+    const got = String(await start({ de: 'de-AT', zh: 'zh-TW' }[l] ?? l, SAYS));
+    check(`starts in ${l}`, got.startsWith(l) && got.includes(words(l, 'src')['Rotate left']) && got.includes(words(l, 'src-tauri')['Choose a full folder path.']), got);
+  }
+  check('starts in English where the language is another one', String(await start('pt-BR', SAYS)).startsWith('en\n'));
+  await start('de', "window.__TAURI_INTERNALS__.invoke('set_language', { choice: 'ja' }).then((l) => l.lang)");
+  const kept = String(await start('de', SAYS));
+  check('a language chosen in Settings is kept', kept.startsWith('ja\n') && kept.includes(words('ja', 'src-tauri')['Choose a full folder path.']), kept);
+
   }
 
   if (clipboard && part('hands')) {

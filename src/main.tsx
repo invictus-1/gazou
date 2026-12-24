@@ -8,6 +8,7 @@ import './styles/tokens.css';
 import './styles/themes.css';
 import './styles/components.css';
 import './styles/app.css';
+import './styles/languages.css';
 import App from './App';
 import { watchPage } from './watch';
 
