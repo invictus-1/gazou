@@ -7,6 +7,7 @@
 //! open Gazou without asking.
 
 use serde::{Deserialize, Serialize};
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewWindow, Window};
@@ -30,12 +31,15 @@ struct WindowState {
     fullscreen: bool,
     minimized: bool,
     screen: Option<String>,
+    /// The file is there but couldn't be read: this isn't what was remembered, and it's never written over that.
+    #[serde(skip)]
+    unread: bool,
 }
 
 impl Default for WindowState {
     fn default() -> Self {
         // An image viewer wants the room: maximized until the user says otherwise.
-        Self { mode: StartMode::Last, bounds: None, maximized: true, fullscreen: false, minimized: false, screen: None }
+        Self { mode: StartMode::Last, bounds: None, maximized: true, fullscreen: false, minimized: false, screen: None, unread: false }
     }
 }
 
@@ -45,11 +49,18 @@ fn file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     app.path().app_config_dir().ok().map(|d| d.join("window.json"))
 }
 
-fn load<R: Runtime>(app: &AppHandle<R>) -> WindowState {
-    file(app)
-        .and_then(|f| std::fs::read(f).ok())
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+/// What was remembered. A file that can't be read (a scanner or a backup holds it) is an error, not a first start.
+fn load(path: &std::path::Path) -> std::io::Result<WindowState> {
+    let mut tries = 0;
+    loop {
+        match std::fs::read(path) {
+            Ok(b) => return Ok(serde_json::from_slice(&b).unwrap_or_default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(WindowState::default()),
+            Err(e) if tries == 10 => return Err(e),
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+        tries += 1;
+    }
 }
 
 /// Writes the remembered state, if it is another one than the file has. Called when Gazou closes, when its window is
@@ -62,15 +73,17 @@ pub fn save<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Beside it first: Windows may end Gazou in the middle.
+/// Beside it first, and onto the disk: Windows may end Gazou in the middle, or the power may go.
 fn keep(path: &std::path::Path, state: &WindowState) -> std::io::Result<()> {
+    if state.unread { return Ok(()); }
     let json = serde_json::to_vec_pretty(state)?;
     if std::fs::read(path).is_ok_and(|was| was == json) { return Ok(()); }
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
     let new = path.with_extension(format!("{}.new", std::process::id()));
-    std::fs::write(&new, json).and_then(|()| std::fs::rename(&new, path)).inspect_err(|_| {
+    let put = || { let mut f = std::fs::File::create(&new)?; f.write_all(&json)?; f.sync_all() };
+    put().and_then(|()| std::fs::rename(&new, path)).inspect_err(|_| {
         let _ = std::fs::remove_file(&new);
     })
 }
@@ -94,6 +107,31 @@ fn the_window_is_written_only_when_it_changed_and_leaves_nothing_behind() {
     protect(false);
     keep(&path, &state).unwrap();
     assert_eq!(back(&path).bounds, state.bounds);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn a_file_that_can_not_be_read_is_not_written_over() {
+    let dir = std::env::temp_dir().join(format!("gazou-window-held-{}", std::process::id()));
+    let path = dir.join("window.json");
+    assert!(!load(&path).unwrap().unread, "a first start");
+    keep(&path, &WindowState { mode: StartMode::Fullscreen, bounds: Some((10, 20, 900, 600)), ..Default::default() }).unwrap();
+    let was = std::fs::read(&path).unwrap();
+    let held = std::fs::File::open(&path).unwrap();
+    held.lock().unwrap();
+    let mut state = start(&path);
+    assert!(state.unread);
+    assert!(choose(&path, &mut state, StartMode::Maximized).is_err() && state.unread);
+    drop(held);
+    // Readable again: the window's place of this start still isn't what was remembered.
+    keep(&path, &state).unwrap();
+    assert!(std::fs::read(&path).unwrap() == was);
+    // A choice in Settings changes only itself.
+    choose(&path, &mut state, StartMode::Last).unwrap();
+    keep(&path, &state).unwrap();
+    let now = load(&path).unwrap();
+    assert!(now.mode == StartMode::Last && now.bounds == Some((10, 20, 900, 600)));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -141,10 +179,22 @@ fn old_windows_and_missing_screens() {
     assert_eq!(fit((0, -200, u32::MAX, 1), main, 1., (16, 40), false), (0, 360, 1904, 360));
 }
 
+/// The state to begin with. What couldn't be read is left alone.
+fn start(path: &std::path::Path) -> WindowState {
+    load(path).unwrap_or_else(|_| WindowState { unread: true, ..Default::default() })
+}
+
+/// The setting. If the file couldn't be read at the start, it's asked again, so only the setting changes in it.
+fn choose(path: &std::path::Path, s: &mut WindowState, mode: StartMode) -> std::io::Result<()> {
+    let again = if s.unread { load(path).map(|was| *s = was) } else { Ok(()) };
+    s.mode = mode;
+    again
+}
+
 /// Loads the remembered state and puts the hidden window back where it was.
 /// Call once at startup, before the window is shown.
 pub fn restore<R: Runtime>(win: &WebviewWindow<R>) {
-    let state = load(win.app_handle());
+    let state = file(win.app_handle()).map(|f| start(&f)).unwrap_or_default();
     if let Some(old) = state.bounds {
         let frame = win.outer_size().ok().zip(win.inner_size().ok()).map_or((0, 0), |(o, i)|
             (o.width.saturating_sub(i.width), o.height.saturating_sub(i.height)));
@@ -246,9 +296,11 @@ pub fn window_mode<R: Runtime>(app: AppHandle<R>) -> StartMode {
 
 #[tauri::command]
 pub fn set_window_mode<R: Runtime>(app: AppHandle<R>, mode: StartMode) {
-    if let Some(s) = app.try_state::<Saved>() {
+    if let (Some(path), Some(s)) = (file(&app), app.try_state::<Saved>()) {
         if let Ok(mut s) = s.0.lock() {
-            s.mode = mode;
+            if let Err(e) = choose(&path, &mut s, mode) {
+                crate::trouble::note(crate::problem_list::Problem::WindowSave, &e);
+            }
         }
     }
     save(&app);
