@@ -1,6 +1,7 @@
 // Gazou's page without a window: node --test tests/page
 import test, { after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
 import { at, held, kept, load, start, stop, wait } from './gazou.mjs';
 
 let g;
@@ -37,6 +38,38 @@ test('it asks before a reject with unsaved edits goes to the bin', async () => {
   assert.match(g.dialog, /^Save changes to 1\.jpg/);
   await g.click('Discard');
   assert.match(g.dialog, /^Move 1 rejected image/);
+});
+
+test('without a Recycle Bin, "Delete permanently" is never where "Move to Recycle Bin" was', async () => {
+  await open({ prefs: { confirmDelete: true }, on: { delete_to_trash: () => { throw 'no-bin'; } } });
+  const buttons = () => g.find('Dialog').props.actions.props.children.map((b) => b.props.children ?? '');
+  await g.key('Delete');
+  assert.equal(buttons().at(-1), 'Move to Recycle Bin');
+  await g.click('Move to Recycle Bin'); await wait(20);
+  assert.match(g.dialog, /^Delete 1\.jpg permanently\?/);
+  assert.deepEqual(buttons(), ['Delete permanently', '', 'Cancel']);
+  assert.equal(g.find('Dialog').props.actions.props.children.at(-1).props.autoFocus, true);
+  assert.equal(g.calls.filter(([c]) => c === 'delete_permanently').length, 0);
+});
+
+test('a double click or a held Enter that began before a question answers nothing in it', async () => {
+  const { Dialog } = await load('/src/ui/index.tsx');
+  const { mount } = await load(fileURLToPath(new URL('./react.mjs', import.meta.url)).replaceAll('\\', '/'));
+  const fresh = () => {
+    const { props } = mount(() => Dialog({ title: 'Sure?', actions: null, onCancel() {} })).tree;
+    const goes = (on, e) => { let stopped = false; props[on]({ preventDefault() { stopped = true; }, stopPropagation() { stopped = true; }, ...e }); return !stopped; };
+    return { click: (detail) => { goes('onMouseDownCapture', { detail }); return goes('onClickCapture', { detail }); }, enter: (repeat) => goes('onKeyDownCapture', { key: 'Enter', repeat }) };
+  };
+  let d = fresh();
+  assert.equal(d.click(2), false);
+  assert.equal(d.click(3), false);
+  assert.equal(d.click(1), true);
+  assert.equal(d.click(2), true);
+  d = fresh();
+  assert.equal(d.enter(true), false);
+  assert.equal(d.click(2), false);
+  assert.equal(d.enter(false), true);
+  assert.equal(d.enter(true), true);
 });
 
 test('a mark drawn while a save runs stays, and the next save has both', async () => {

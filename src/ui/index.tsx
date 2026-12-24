@@ -1,5 +1,5 @@
 // Gazou UI components, ported from the design system (window.Gazou bundle) to typed React.
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(' ');
 
@@ -275,8 +275,15 @@ export function EmptyState({ onOpen, over, recent, onOpenRecent }: { onOpen: () 
 
 /* ---------- Dialog ---------- */
 export function Dialog({ title, children, actions, onCancel }: { title: string; children?: React.ReactNode; actions: React.ReactNode; onCancel: () => void }) {
+  // One question can take another's place under the mouse. The second click of a double click, or a key still held
+  // down, belongs to the one before and presses nothing here.
+  const own = useRef({ mouse: false, key: false });
   return (
-    <div className="app-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
+    <div className="app-scrim"
+      onMouseDownCapture={(e) => { if (e.detail <= 1) own.current.mouse = true; }}
+      onClickCapture={(e) => { if (e.detail > 1 && !own.current.mouse) { e.preventDefault(); e.stopPropagation(); } }}
+      onKeyDownCapture={(e) => { if (!e.repeat) own.current.key = true; else if (e.key === 'Enter' && !own.current.key) e.preventDefault(); }}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
       <div className="app-dialog" role="dialog" aria-modal="true" aria-label={title}>
         <div className="gz-panel-title">{title}</div>
         {children && <div className="app-dialog-body">{children}</div>}

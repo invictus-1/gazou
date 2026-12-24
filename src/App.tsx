@@ -1596,9 +1596,10 @@ export default function App() {
       )}
       {dialog?.kind === 'delete' && (
         <Dialog title={`Delete ${baseName(dialog.path)} permanently?`} onCancel={() => setDialog(null)} actions={<>
+          {/* Away from "Move to Recycle Bin", whose place this question can take: another click there only cancels. */}
+          <Button variant="danger" icon="trash" onClick={() => { const p = dialog.path; setDialog(null); delPermanently(p); }}>Delete permanently</Button>
           <span className="gz-spacer" />
           <Button variant="ghost" autoFocus onClick={() => setDialog(null)}>Cancel</Button>
-          <Button variant="danger" icon="trash" onClick={() => { const p = dialog.path; setDialog(null); delPermanently(p); }}>Delete permanently</Button>
         </>}>{dialog.noBin ? "This drive has no Recycle Bin, so this can't be undone." : "It won't go to the Recycle Bin, and this can't be undone."}</Dialog>
       )}
       {dialog?.kind === 'rejects' && (
