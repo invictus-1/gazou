@@ -8,6 +8,7 @@
   --font-mono: "Cascadia Mono", Consolas, "Malgun Gothic", ui-monospace, monospace; }
 /* Korean breaks between words, not inside them. */
 :root:lang(ko) body { word-break: keep-all; overflow-wrap: anywhere; }
+:root:lang(ja) body { word-break: auto-phrase; }
 
 /* What a button says stays on one line; where there is no room, the next button goes below. */
 .gz-btn, .gz-seg button, .gz-toast-action, .gz-menu-item, .gz-slider-label, .app-select, .app-link { white-space: nowrap; }

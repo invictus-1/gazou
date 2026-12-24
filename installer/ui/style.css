@@ -14,6 +14,7 @@
 :root:lang(ja) { --font-sans: "Yu Gothic UI", "Meiryo UI", "Segoe UI", system-ui, sans-serif; --font-mono: "Cascadia Mono", Consolas, "Yu Gothic UI", monospace; }
 :root:lang(ko) { --font-sans: "Malgun Gothic", "Segoe UI", system-ui, sans-serif; --font-mono: "Cascadia Mono", Consolas, "Malgun Gothic", monospace; }
 :root:lang(ko) body { word-break: keep-all; }
+:root:lang(ja) body { word-break: auto-phrase; }
 .btn, .step > span { white-space: nowrap; }
 
 :root {
