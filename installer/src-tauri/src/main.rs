@@ -13,6 +13,12 @@
 mod alt;
 mod forget;
 mod webview2;
+/// Gazou's own, here with the texts in this folder's `lang`.
+#[path = "../../../src-tauri/src/words.rs"]
+mod words;
+#[cfg(test)]
+#[path = "../../../src-tauri/src/words_list.rs"]
+mod words_list;
 
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
@@ -24,6 +30,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindowBuilder};
 use winreg::enums::*;
+use words::{fill, key, tr};
 use winreg::{RegKey, RegValue};
 
 static PAYLOAD: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src-tauri/target/release/gazou.exe"));
@@ -149,8 +156,9 @@ fn in_use(exe: &Path) -> bool {
         && matches!(OpenOptions::new().write(true).open(exe), Err(e) if e.raw_os_error() == Some(32) || e.kind() == ErrorKind::PermissionDenied)
 }
 
-fn err<E: std::fmt::Display>(what: &str) -> impl FnOnce(E) -> String + '_ {
-    move |e| format!("{what}: {e}")
+/// `what` has a place `{e}` for what Windows says.
+fn err<E: std::fmt::Display>(what: &'static str) -> impl FnOnce(E) -> String {
+    move |e| fill(what, &[("e", &e)])
 }
 
 #[tauri::command]
@@ -166,7 +174,7 @@ fn do_install(app: &AppHandle, opts: InstallOpts) -> Result<(), String> {
     let exe = dir.join(EXE);
 
     if !forget::no_links(&exe) || !forget::no_links(&start_menu_link()) {
-        return Err("The program or shortcut folder is missing or leads through a link.".into());
+        return Err(tr("The program or shortcut folder is missing or leads through a link.").into());
     }
     // 0: prepare
     emit(0, 0.0);
@@ -178,7 +186,7 @@ fn do_install(app: &AppHandle, opts: InstallOpts) -> Result<(), String> {
         tries -= 1;
         std::thread::sleep(Duration::from_millis(500));
     }
-    fs::create_dir_all(&dir).map_err(err("Couldn't create the install folder"))?;
+    fs::create_dir_all(&dir).map_err(err(key("Couldn't create the install folder: {e}")))?;
     emit(0, 1.0);
 
     // 1: copy Gazou (to a temp name first, so a failed copy never leaves a broken exe)
@@ -192,17 +200,17 @@ fn do_install(app: &AppHandle, opts: InstallOpts) -> Result<(), String> {
         }
         Ok(())
     })
-    .map_err(err("Couldn't write Gazou"))?;
+    .map_err(err(key("Couldn't write Gazou: {e}")))?;
     if let Err(e) = fs::rename(&tmp, &exe) {
         let _ = fs::remove_file(&tmp);
-        return Err(if e.raw_os_error() == Some(32) || e.kind() == ErrorKind::PermissionDenied { "in_use".into() } else { format!("Couldn't replace Gazou: {e}") });
+        return Err(if e.raw_os_error() == Some(32) || e.kind() == ErrorKind::PermissionDenied { "in_use".into() } else { fill("Couldn't replace Gazou: {e}", &[("e", &e)]) });
     }
     // The uninstaller is this very exe, run with --uninstall.
     if let Ok(me) = std::env::current_exe() {
         let target = dir.join(UNINSTALLER);
         if me != target {
-            write_sibling(&target, &fs::read(me).map_err(err("Couldn't read the uninstaller"))?)
-                .map_err(err("Couldn't add the uninstaller"))?;
+            write_sibling(&target, &fs::read(me).map_err(err(key("Couldn't read the uninstaller: {e}")))?)
+                .map_err(err(key("Couldn't add the uninstaller: {e}")))?;
         }
     }
 
@@ -210,7 +218,7 @@ fn do_install(app: &AppHandle, opts: InstallOpts) -> Result<(), String> {
 
     // 2: register for image files and in Settings → Apps
     emit(2, 0.0);
-    register(&dir, &exe).map_err(err("Couldn't register image types"))?;
+    register(&dir, &exe).map_err(err(key("Couldn't register image types: {e}")))?;
     emit(2, 1.0);
 
     // 3: shortcuts
@@ -266,14 +274,14 @@ fn make_link(exe: &Path, at: &Path) -> Result<(), String> {
     if let Some(p) = at.parent() {
         let _ = fs::create_dir_all(p);
     }
-    let mut link = mslnk::ShellLink::new(exe).map_err(|e| format!("Couldn't create a shortcut: {e:?}"))?;
+    let mut link = mslnk::ShellLink::new(exe).map_err(|e| fill("Couldn't create a shortcut: {e}", &[("e", &format!("{e:?}"))]))?;
     link.set_working_dir(exe.parent().map(|p| p.display().to_string()));
-    link.set_name(Some("A fast, quiet image viewer".into()));
+    link.set_name(Some(tr("A fast, quiet image viewer").into()));
     let staging = at.with_extension(format!("{}.partial", std::process::id()));
-    fs::create_dir(&staging).map_err(err("Couldn't prepare a shortcut"))?;
+    fs::create_dir(&staging).map_err(err(key("Couldn't prepare a shortcut: {e}")))?;
     let part = staging.join("Gazou.lnk");
-    let made = link.create_lnk(&part).map_err(|e| format!("Couldn't create a shortcut: {e:?}"))
-        .and_then(|()| fs::rename(&part, at).map_err(err("Couldn't replace a shortcut")));
+    let made = link.create_lnk(&part).map_err(|e| fill("Couldn't create a shortcut: {e}", &[("e", &format!("{e:?}"))]))
+        .and_then(|()| fs::rename(&part, at).map_err(err(key("Couldn't replace a shortcut: {e}"))));
     // Done or not, the staging folder goes (on the Desktop it would show).
     if made.is_err() { let _ = fs::remove_file(&part); }
     let _ = fs::remove_dir(&staging);
@@ -300,7 +308,7 @@ fn register(dir: &Path, exe: &Path) -> std::io::Result<()> {
 
     // A ProgID that image types can point at.
     let (p, _) = hkcu.create_subkey(format!(r"Software\Classes\{PROGID}"))?;
-    p.set_value("", &"Image")?;
+    p.set_value("", &tr("Image||the kind of file, as File Explorer shows it"))?;
     p.create_subkey("DefaultIcon")?.0.set_value("", &icon)?;
     p.create_subkey(r"shell\open")?.0.set_value("FriendlyAppName", &APP)?;
     p.create_subkey(r"shell\open\command")?.0.set_value("", &open)?;
@@ -315,7 +323,7 @@ fn register(dir: &Path, exe: &Path) -> std::io::Result<()> {
     // Capabilities, so Gazou is listed in Settings → Default apps.
     let (cap, _) = hkcu.create_subkey(CAPABILITIES)?;
     cap.set_value("ApplicationName", &APP)?;
-    cap.set_value("ApplicationDescription", &"A fast, quiet image viewer")?;
+    cap.set_value("ApplicationDescription", &tr("A fast, quiet image viewer"))?;
     cap.set_value("ApplicationIcon", &icon)?;
     let (assoc, _) = cap.create_subkey("FileAssociations")?;
     hkcu.create_subkey(r"Software\RegisteredApplications")?.0.set_value(APP, &CAPABILITIES)?;
@@ -352,7 +360,7 @@ async fn uninstall(app: AppHandle, opts: UninstallOpts) -> Result<String, String
 fn do_uninstall(app: &AppHandle, opts: UninstallOpts) -> Result<String, String> {
     let data: Vec<PathBuf> = [dirs::data_local_dir(), dirs::data_dir()].into_iter().flatten().map(|base| base.join(IDENTIFIER)).collect();
     if data.len() != 2 || !removal_root(&install_dir()) || data.iter().any(|d| !removal_root(&d.join("Problems")) || !removal_root(&d.join("Problem notes"))) {
-        return Err("The program or data folder is linked or unreadable. Nothing was removed.".into());
+        return Err(tr("The program or data folder is linked or unreadable. Nothing was removed.").into());
     }
     let emit = |step: u8, pct: f32| {
         let _ = app.emit("progress", Progress { step, pct });
@@ -364,7 +372,7 @@ fn do_uninstall(app: &AppHandle, opts: UninstallOpts) -> Result<String, String> 
     // Before anything is gone: what stays behind a link would have no uninstaller any more.
     let admin = forget::raised();
     if !forget::no_links(&exe) || !forget::no_links(&start_menu_link()) {
-        return Err("The program or shortcut folder could not be checked or leads through a link. Nothing was removed.".into());
+        return Err(tr("The program or shortcut folder could not be checked or leads through a link. Nothing was removed.").into());
     }
     if in_use(&exe) {
         return Err("in_use".into());
@@ -396,7 +404,7 @@ fn do_uninstall(app: &AppHandle, opts: UninstallOpts) -> Result<String, String> 
     emit(2, 1.0);
 
     // 3: files
-    fs::remove_file(&exe).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(err("Couldn't remove Gazou"))?;
+    fs::remove_file(&exe).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(err(key("Couldn't remove Gazou: {e}")))?;
     emit(3, 0.5);
     // The list of problems always goes. Settings, thumbnail cache and WebView data only if asked to.
     let left = forget::forget(&data, opts.purge, admin);
@@ -413,7 +421,7 @@ fn do_uninstall(app: &AppHandle, opts: UninstallOpts) -> Result<String, String> 
 fn launch() -> Result<(), String> {
     forget::quietly(|| Command::new(install_dir().join(EXE)).current_dir(install_dir()).creation_flags(DETACHED_PROCESS).spawn())
         .map(|_| ())
-        .map_err(|e| format!("Couldn't start Gazou: {e}"))
+        .map_err(|e| fill("Couldn't start Gazou: {e}", &[("e", &e)]))
 }
 
 /// Opens Gazou's page in Settings → Default apps, where it can be made the default viewer.
@@ -422,7 +430,7 @@ fn open_default_apps() -> Result<(), String> {
     if shell_open("ms-settings:defaultapps?registeredAppUser=Gazou") || shell_open("ms-settings:defaultapps") {
         Ok(())
     } else {
-        Err("Couldn't open Windows Settings.".into())
+        Err(tr("Couldn't open Windows Settings.").into())
     }
 }
 
@@ -501,6 +509,7 @@ fn main() {
     // A setup runs from Downloads, where anything can lie next to it. Windows parts only come from Windows.
     const SYSTEM32: u32 = 0x800;
     unsafe { SetDefaultDllDirectories(SYSTEM32) };
+    words::set(words::system());
     let silent = is_silent(std::env::args());
     // Everything here is this user's own: files, registrations and shortcuts, all where any of their programs can
     // write. An administrator's rights would let such a program reach further.
@@ -522,7 +531,7 @@ fn main() {
     };
 
     // Removing the app silently needs no window, so it doesn't need WebView2 either.
-    if !(silent && matches!(mode, Mode::Uninstall)) && !webview2::ensure("Gazou Setup", silent) && !silent {
+    if !(silent && matches!(mode, Mode::Uninstall)) && !webview2::ensure(tr("Gazou Setup"), silent) && !silent {
         std::process::exit(1);
     }
 
@@ -555,11 +564,12 @@ fn main() {
             let data = std::env::temp_dir().join("gazou-setup-webview");
             let window = WebviewWindowBuilder::from_config(app.handle(), &config)?
                 .title(match mode {
-                    Mode::Install => "Gazou Setup",
-                    Mode::Update => "Updating Gazou",
-                    Mode::Uninstall => "Uninstall Gazou",
+                    Mode::Install => tr("Gazou Setup"),
+                    Mode::Update => tr("Updating Gazou"),
+                    Mode::Uninstall => tr("Uninstall Gazou"),
                 })
                 .data_directory(data)
+                .initialization_script(format!("window.__words = {};", words::json(words::lang())))
                 .build()?;
             alt::opens_no_menu(&window);
             // Safety net: show the window even if the page never asks to be shown.

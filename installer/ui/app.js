@@ -4,20 +4,35 @@ const { listen } = window.__TAURI__.event;
 const win = window.__TAURI__.window.getCurrentWindow();
 
 const $ = (id) => document.getElementById(id);
+
+/* ---------- the language: main.rs gives its texts (src-tauri/lang), the English one is the key ---------- */
+const { lang, table } = window.__words ?? { lang: 'en', table: {} };
+const t = (key, values = {}) => (table[key] ?? key).split('||')[0].replace(/\{(\w+)\}/g, (all, k) => (k in values ? String(values[k]) : all));
+const mb = () => t('{size} MB', { size: info.size_mb.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) });
+document.documentElement.lang = lang === 'zh' ? 'zh-Hans' : lang;
+document.title = t('Gazou Setup');
+{
+  const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) {
+    const said = texts.currentNode.data.trim().replace(/\s+/g, ' ');
+    if (said in table) texts.currentNode.data = table[said];
+  }
+  document.querySelectorAll('[aria-label]').forEach((e) => e.setAttribute('aria-label', t(e.getAttribute('aria-label'))));
+}
 const art = $('art');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const INSTALL_STEPS = [
-  { label: 'Copying Gazou', until: 1, ms: 1300, detail: (i) => `${i.size_mb.toFixed(1)} MB` },
-  { label: 'Registering image types', until: 2, ms: 900, detail: () => '24 types' },
-  { label: 'Adding shortcuts', until: 3, ms: 700 },
-  { label: 'Finishing up', until: 4, ms: 600 },
+  { label: t('Copying Gazou'), until: 1, ms: 1300, detail: () => mb() },
+  { label: t('Registering image types'), until: 2, ms: 900, detail: () => t('24 types') },
+  { label: t('Adding shortcuts'), until: 3, ms: 700 },
+  { label: t('Finishing up'), until: 4, ms: 600 },
 ];
 const UNINSTALL_STEPS = [
-  { label: 'Checking Gazou is closed', until: 0, ms: 600 },
-  { label: 'Removing shortcuts', until: 1, ms: 700 },
-  { label: 'Unregistering image types', until: 2, ms: 800 },
-  { label: 'Removing files', until: 4, ms: 900 },
+  { label: t('Checking Gazou is closed'), until: 0, ms: 600 },
+  { label: t('Removing shortcuts'), until: 1, ms: 700 },
+  { label: t('Unregistering image types'), until: 2, ms: 800 },
+  { label: t('Removing files'), until: 4, ms: 900 },
 ];
 
 let info = null;
@@ -91,7 +106,7 @@ function buildSteps(steps) {
     li.className = 'step st';
     li.style.setProperty('--i', String(n + 2));
     li.innerHTML = `<span class="ind"><span class="spin"></span><svg class="ok" viewBox="0 0 20 20"><circle cx="10" cy="10" r="10"/><path d="M5.5 10.5l3 3 6-6.5"/></svg></span>` +
-      `<span>${s.label}</span><span class="step-detail">${s.detail ? s.detail(info) : ''}</span>`;
+      `<span>${s.label}</span><span class="step-detail">${s.detail ? s.detail() : ''}</span>`;
     ol.appendChild(li);
   });
   return [...ol.children];
@@ -149,8 +164,8 @@ async function doInstall() {
   if (busy) return;
   busy = true;
   $('btnClose').disabled = true;
-  $('progEyebrow').textContent = info.installed ? 'Updating' : 'Installing';
-  $('progTitle').textContent = 'Setting things up…';
+  $('progEyebrow').textContent = info.installed ? t('Updating') : t('Installing');
+  $('progTitle').textContent = t('Setting things up…');
   setMeter(0);
   show('s-progress');
   setArt('working');
@@ -159,14 +174,14 @@ async function doInstall() {
   busy = false;
   $('btnClose').disabled = false;
   if (err) return fail(err, doInstall);
-  $('progTitle').textContent = 'All done';
+  $('progTitle').textContent = t('All done');
   await wait(350);
   setArt('done');
   burst();
   if (info.mode === 'update') {
     // Started from Gazou's "Install update": say so briefly, then reopen Gazou.
-    $('doneTitle').textContent = `Updated to ${info.version}`;
-    $('doneLead').textContent = 'Reopening Gazou…';
+    $('doneTitle').textContent = t('Updated to {version}', { version: info.version });
+    $('doneLead').textContent = t('Reopening Gazou…');
     $('doneStack').hidden = true;
     $('defaultHint').hidden = true;
     show('s-done');
@@ -182,8 +197,8 @@ async function doUninstall() {
   if (busy) return;
   busy = true;
   $('btnClose').disabled = true;
-  $('progEyebrow').textContent = 'Uninstalling';
-  $('progTitle').textContent = 'Removing Gazou…';
+  $('progEyebrow').textContent = t('Uninstalling');
+  $('progTitle').textContent = t('Removing Gazou…');
   setMeter(0);
   show('s-progress');
   setArt('working');
@@ -194,7 +209,7 @@ async function doUninstall() {
   $('btnClose').disabled = false;
   if (err) return fail(err, doUninstall);
   await wait(300);
-  if (left) $('removedLead').textContent = `Your images are exactly where they were. ${left}`;
+  if (left) $('removedLead').textContent = t('Your images are exactly where they were. {left}', { left });
   setArt('removed');
   show('s-removed');
 }
@@ -204,10 +219,10 @@ function fail(err, again) {
   setArt('idle');
   retry = again;
   if (err === 'in_use') {
-    $('errTitle').textContent = 'Gazou is open';
-    $('errText').textContent = 'Close every Gazou window, then try again.';
+    $('errTitle').textContent = t('Gazou is open');
+    $('errText').textContent = t('Close every Gazou window, then try again.');
   } else {
-    $('errTitle').textContent = 'Something went wrong';
+    $('errTitle').textContent = t('Something went wrong');
     $('errText').textContent = err;
   }
   show('s-error');
@@ -228,7 +243,8 @@ $('btnLaunch').addEventListener('click', async () => {
 });
 $('btnDefault').addEventListener('click', async () => {
   await invoke('open_default_apps').catch(() => {});
-  $('defaultHint').innerHTML = `In Settings, click each file type (.jpg, .png…) and choose <b>Gazou</b>. If there's a <b>Set default</b> button at the top, that does them all at once.`;
+  const hint = t("In Settings, click each file type (.jpg, .png…) and choose **Gazou**. If there's a **Set default** button at the top, that does them all at once.");
+  $('defaultHint').replaceChildren(...hint.split('**').map((part, i) => (i % 2 ? Object.assign(document.createElement('b'), { textContent: part }) : part)));
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !busy) quit();
@@ -241,20 +257,20 @@ async function start() {
   seedDrift();
   $('artVer').textContent = 'v' + info.version;
   $('whereText').textContent = info.dir;
-  $('sizeNote').textContent = `${info.size_mb.toFixed(1)} MB · no admin needed`;
+  $('sizeNote').textContent = t('{size} · no admin needed||size: 14.2 MB', { size: mb() });
   if (info.mode === 'uninstall') {
-    $('barTitle').textContent = 'Uninstall Gazou';
+    $('barTitle').textContent = t('Uninstall Gazou');
     show('s-confirm');
   } else if (info.mode === 'update') {
-    $('barTitle').textContent = 'Updating Gazou';
+    $('barTitle').textContent = t('Updating Gazou');
     $('optDesktop').checked = info.desktop_link;
   } else {
     if (info.installed) {
       const same = info.installed === info.version;
       $('welcomeLead').textContent = same
-        ? `Gazou ${info.installed} is already installed. Install it again to repair it.`
-        : `Gazou ${info.installed} is installed. This updates it to ${info.version}; your settings stay.`;
-      $('btnInstallText').textContent = same ? 'Reinstall' : 'Update';
+        ? t('Gazou {version} is already installed. Install it again to repair it.', { version: info.installed })
+        : t('Gazou {old} is installed. This updates it to {version}; your settings stay.', { old: info.installed, version: info.version });
+      $('btnInstallText').textContent = same ? t('Reinstall') : t('Update');
     }
     show('s-welcome');
   }

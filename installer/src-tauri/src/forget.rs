@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::words::{count, fill, sentences, tr};
+
 /// The folder Gazou keeps its list of problems in, and the one several open Gazous share it through
 /// (`src-tauri/src/problem_share.rs`).
 const LIST: &str = "Problems";
@@ -123,16 +125,16 @@ fn forget_copies(data: &Path) -> bool {
 /// Takes the list of problems and the copies of pictures away, and with `all` the settings, picks and stars too.
 /// `data`: Gazou's folders, the one with the list first. Says what had to stay, or nothing.
 pub fn forget(data: &[PathBuf], all: bool, admin: bool) -> String {
-    let mut left = String::new();
+    let mut left = Vec::new();
     if data.first().is_some_and(|d| !forget_problems(d, admin)) {
-        left += "The list of problems Gazou kept (the file problems.txt) couldn't be deleted. It holds no names, only what went wrong and when. ";
+        left.push(tr("The list of problems Gazou kept (the file problems.txt) couldn't be deleted. It holds no names, only what went wrong and when.").into());
     }
     if let Some(d) = data.first().filter(|d| !all && !forget_copies(d)) {
-        left += &format!("Some copies of pictures that Gazou made for itself couldn't be deleted. They are in {}. ", d.display());
+        left.push(fill("Some copies of pictures that Gazou made for itself couldn't be deleted. They are in {folder}.", &[("folder", &d.display())]));
     }
     for dir in data.iter().filter(|d| all && fs::symlink_metadata(d).is_ok()) {
         if !no_links(&dir.join("x")) {
-            left += &format!("{} could not be checked or leads through a link. Its contents were left alone. ", dir.display());
+            left.push(fill("{folder} could not be checked or leads through a link. Its contents were left alone.", &[("folder", &dir.display())]));
             continue;
         }
         let link = fs::symlink_metadata(dir).is_ok_and(|m| !m.is_dir());
@@ -148,13 +150,16 @@ pub fn forget(data: &[PathBuf], all: bool, admin: bool) -> String {
         // and the others by how many they are.
         let stuck = if fs::symlink_metadata(dir).is_ok() { clear(dir) } else { vec![] };
         if let Some(first) = stuck.first() {
-            let more = if stuck.len() > 1 { format!(" and {} more", stuck.len() - 1) } else { String::new() };
-            left += &format!("Everything else was removed, but {}{more} couldn't be deleted. You can delete the folder {} yourself, as administrator if Windows refuses. ", first.display(), dir.display());
+            let names: [(&str, &dyn std::fmt::Display); 2] = [("first", &first.display()), ("folder", &dir.display())];
+            left.push(match stuck.len() - 1 {
+                0 => fill("Everything else was removed, but {first} couldn't be deleted. You can delete the folder {folder} yourself, as administrator if Windows refuses.", &names),
+                more => count("Everything else was removed, but {first} and {n} more couldn't be deleted. You can delete the folder {folder} yourself, as administrator if Windows refuses.", more, &names),
+            });
         } else if link {
-            left += &format!("{} only led to another folder through a link. The link is gone, and what it led to is still there. ", dir.display());
+            left.push(fill("{folder} only led to another folder through a link. The link is gone, and what it led to is still there.", &[("folder", &dir.display())]));
         }
     }
-    left.trim_end().into()
+    sentences(&left)
 }
 
 /// Whether someone chose "Run as administrator". Not where Windows gives every program those rights.
