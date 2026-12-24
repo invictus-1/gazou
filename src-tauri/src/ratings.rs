@@ -60,10 +60,22 @@ impl Store {
 const FOR_A_PROGRAM: [Duration; 2] = [Duration::from_secs(3), Duration::from_millis(250)];
 const FOR_A_WINDOW: [Duration; 2] = [Duration::from_secs(10), Duration::from_secs(2)];
 /// When it was too long.
-static IN_THE_WAY: Mutex<Option<Instant>> = Mutex::new(None);
-
 fn in_the_way() -> MutexGuard<'static, Option<Instant>> {
-    IN_THE_WAY.lock().unwrap_or_else(PoisonError::into_inner)
+    #[cfg(not(test))]
+    static IN_THE_WAY: Mutex<Option<Instant>> = Mutex::new(None);
+    #[cfg(not(test))]
+    let all = &IN_THE_WAY;
+    // Tests run side by side, so each has its own.
+    #[cfg(test)]
+    thread_local!(static MINE: &'static Mutex<Option<Instant>> = Box::leak(Box::default()));
+    #[cfg(test)]
+    let all = MINE.with(|m| *m);
+    all.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// How long to wait, if the last time it was too long is `ago`.
+fn patience([long, less]: [Duration; 2], ago: Option<Duration>) -> Duration {
+    if ago.is_some_and(|t| t < Duration::from_secs(10)) { less } else { long }
 }
 
 /// Tries again for a moment if another program is using the file, a backup or an antivirus for example.
@@ -71,14 +83,14 @@ fn patiently<T>(work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     waiting(FOR_A_PROGRAM, work)
 }
 
-fn waiting<T>([long, less]: [Duration; 2], mut work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+fn waiting<T>(limits: [Duration; 2], mut work: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     const ACCESS_DENIED: i32 = 5;
     const SHARING_VIOLATION: i32 = 32;
     const LOCK_VIOLATION: i32 = 33;
     const DELETE_PENDING: i32 = 303;
     const USER_MAPPED_FILE: i32 = 1224; // what a scanner looking at the file can cause
-    let just_now = in_the_way().is_some_and(|t| t.elapsed() < Duration::from_secs(10));
-    let (start, most) = (Instant::now(), if just_now { less } else { long });
+    let ago = in_the_way().map(|t| t.elapsed());
+    let (start, most) = (Instant::now(), patience(limits, ago));
     loop {
         match work() {
             Err(e) if matches!(e.raw_os_error(), Some(ACCESS_DENIED | SHARING_VIOLATION | LOCK_VIOLATION | DELETE_PENDING | USER_MAPPED_FILE)) => {
@@ -418,8 +430,19 @@ mod tests {
             let held = File::options().read(true).share_mode(1).open(&f).unwrap();
             assert!(star(&f, "a.jpg", 3).unwrap_err().ends_with("(os error 32)"));
             // The next ones behind it are tried too, but don't take as long.
-            let start = Instant::now();
-            assert!(star(&f, "a.jpg", 3).is_err() && start.elapsed() < Duration::from_secs(2));
+            assert!(in_the_way().is_some() && star(&f, "a.jpg", 3).is_err());
+            // Seen by the number of tries and not by a clock, which a busy PC makes late: no wait at all is one try.
+            let tries = |ago: Option<Instant>| {
+                let mut n = 0;
+                *in_the_way() = ago;
+                let _ = waiting([Duration::from_millis(500), Duration::ZERO], || { n += 1; io::Result::<()>::Err(io::Error::from_raw_os_error(32)) });
+                n
+            };
+            // A moment still to come counts as just now, however long this takes.
+            assert!(tries(Some(Instant::now() + Duration::from_secs(3600))) == 1 && in_the_way().is_some());
+            assert!(tries(None) > 1);
+            assert_eq!([None, Some(9), Some(10)].map(|s| patience(FOR_A_PROGRAM, s.map(Duration::from_secs))), [FOR_A_PROGRAM[0], FOR_A_PROGRAM[1], FOR_A_PROGRAM[0]]);
+            assert!(FOR_A_PROGRAM[1] <= Duration::from_millis(250));
             drop(held);
             assert_eq!(fs::read_to_string(&f).unwrap(), "broken");
             star(&f, "a.jpg", 3).unwrap();
