@@ -1,7 +1,11 @@
 // Gazou UI components, ported from the design system (window.Gazou bundle) to typed React.
 import React, { useRef, useState } from 'react';
+import { key, t } from '../words';
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(' ');
+
+/** A text with its `**bold**` parts bold. */
+export const bold = (text: string) => text.split('**').map((s, i) => (i % 2 ? <b key={i}>{s}</b> : s));
 
 /* ---------- Icon ---------- */
 const C = (x: number, y: number, r: number) => `M${x - r} ${y}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
@@ -82,6 +86,12 @@ export function Icon({ name, size, label, className }: { name: IconName; size?: 
 }
 
 /* ---------- Kbd ---------- */
+/** What is printed on a key. */
+const KEYS: Record<string, string> = {
+  Ctrl: key('Ctrl||printed on the key'), Shift: key('Shift||printed on the key'), Esc: key('Esc||printed on the key'), Enter: key('Enter||printed on the key'),
+  Delete: key('Delete||printed on the key'), Home: key('Home||printed on the key'), End: key('End||printed on the key'),
+};
+export const keyName = (k: string) => (KEYS[k] ? t(KEYS[k]) : k);
 export function Kbd({ keys, children }: { keys?: string; children?: React.ReactNode }) {
   if (keys == null) return <kbd className="gz-kbd">{children}</kbd>;
   const parts = keys === '+' ? ['+'] : keys.split(/\+(?!$)/);
@@ -90,7 +100,7 @@ export function Kbd({ keys, children }: { keys?: string; children?: React.ReactN
       {parts.map((k, i) => (
         <React.Fragment key={i}>
           {i > 0 && <span className="gz-kbds-plus" aria-hidden>+</span>}
-          <kbd className="gz-kbd">{k}</kbd>
+          <kbd className="gz-kbd">{keyName(k)}</kbd>
         </React.Fragment>
       ))}
     </span>
@@ -118,14 +128,14 @@ export function Button({ variant = 'quiet', icon, pending, className, children, 
     <button {...rest} type={type ?? 'button'} className={cx('gz-btn', 'gz-btn-' + variant, className)}>
       {icon && <Icon name={icon} />}
       {children}
-      {pending && <span className="gz-btn-dot" aria-label="Unsaved changes" />}
+      {pending && <span className="gz-btn-dot" aria-label={t('Unsaved changes')} />}
     </button>
   );
 }
 
 /* ---------- Toolbar ---------- */
 export function Toolbar({ children, docked, label, className, style }: { children?: React.ReactNode; docked?: boolean; label?: string; className?: string; style?: React.CSSProperties }) {
-  return <div role="toolbar" aria-label={label ?? 'Image tools'} className={cx('gz-toolbar', docked && 'gz-toolbar-docked', className)} style={style}>{children}</div>;
+  return <div role="toolbar" aria-label={label ?? t('Image tools')} className={cx('gz-toolbar', docked && 'gz-toolbar-docked', className)} style={style}>{children}</div>;
 }
 export const ToolbarDivider = () => <span className="gz-divider" role="separator" />;
 
@@ -147,12 +157,12 @@ export function ZoomControl(p: {
 }) {
   const pct = Math.round(p.zoom * 100) + '%';
   return (
-    <div className="gz-zoom" role="group" aria-label="Zoom">
-      <IconButton icon="zoom-out" label="Zoom out" shortcut="−" onClick={p.onZoomOut} />
-      <button type="button" className="gz-zoom-value gz-focusable" onClick={p.onFit} title="Click to fit (0)" aria-label={`Zoom ${pct}, click to fit`}>{pct}</button>
-      <IconButton icon="zoom-in" label="Zoom in" shortcut="+" onClick={p.onZoomIn} />
-      <IconButton icon="fit" label="Fit to window" shortcut="0" active={p.mode === 'fit'} onClick={p.onFit} />
-      <IconButton icon="actual-size" label="Actual size" shortcut="1" active={p.mode === 'actual'} onClick={p.onActual} />
+    <div className="gz-zoom" role="group" aria-label={t('Zoom||the buttons that zoom')}>
+      <IconButton icon="zoom-out" label={t('Zoom out')} shortcut="−" onClick={p.onZoomOut} />
+      <button type="button" className="gz-zoom-value gz-focusable" onClick={p.onFit} title={t('Click to fit (0)')} aria-label={t('Zoom {percent}, click to fit', { percent: pct })}>{pct}</button>
+      <IconButton icon="zoom-in" label={t('Zoom in')} shortcut="+" onClick={p.onZoomIn} />
+      <IconButton icon="fit" label={t('Fit to window')} shortcut="0" active={p.mode === 'fit'} onClick={p.onFit} />
+      <IconButton icon="actual-size" label={t('Actual size')} shortcut="1" active={p.mode === 'actual'} onClick={p.onActual} />
     </div>
   );
 }
@@ -178,7 +188,7 @@ export function Slider(p: { label: string; icon?: IconName; min?: number; max?: 
   const shown = (p.value > 0 && min < 0 ? '+' : '') + p.value;
   return (
     <label className="gz-slider">
-      <span className="gz-slider-label" onDoubleClick={(e) => { e.preventDefault(); p.onChange(def); }} title="Double-click to reset">
+      <span className="gz-slider-label" onDoubleClick={(e) => { e.preventDefault(); p.onChange(def); }} title={t('Double-click to reset')}>
         {p.icon && <Icon name={p.icon} />}{p.label}
       </span>
       <span className={cx('gz-slider-value', p.value !== def && 'gz-slider-value-changed')}>{shown}</span>
@@ -204,7 +214,7 @@ export function PanelSection({ title, action, children }: { title?: string; acti
 export function Panel({ title, onClose, footer, children }: { title: string; onClose?: () => void; footer?: React.ReactNode; children?: React.ReactNode }) {
   return (
     <aside className="gz-panel" aria-label={title}>
-      <div className="gz-panel-head"><span className="gz-panel-title">{title}</span>{onClose && <IconButton icon="close" label="Close" shortcut="Esc" onClick={onClose} />}</div>
+      <div className="gz-panel-head"><span className="gz-panel-title">{title}</span>{onClose && <IconButton icon="close" label={t('Close')} shortcut="Esc" onClick={onClose} />}</div>
       <div className="gz-panel-body">{children}</div>
       {footer && <div className="gz-panel-foot">{footer}</div>}
     </aside>
@@ -247,7 +257,7 @@ export function Toast(p: { tone?: 'success' | 'neutral' | 'danger'; icon?: IconN
       <span className="gz-toast-icon"><Icon name={icon} /></span>
       <span className="gz-toast-text">{p.children}</span>
       {p.actionLabel && <button type="button" className="gz-toast-action" onClick={p.onAction}>{p.actionLabel}</button>}
-      {p.onClose && <IconButton icon="close" label="Dismiss" className="gz-toast-close" onClick={p.onClose} tipPlacement="top" />}
+      {p.onClose && <IconButton icon="close" label={t('Dismiss')} className="gz-toast-close" onClick={p.onClose} tipPlacement="top" />}
     </div>
   );
 }
@@ -257,11 +267,11 @@ export function EmptyState({ onOpen, over, recent, onOpenRecent }: { onOpen: () 
   return (
     <div className="gz-empty" data-over={over ? 'true' : undefined}>
       <Icon name="image" className="gz-empty-icon" />
-      <h1 className="gz-empty-title">{over ? 'Drop to open' : 'Drop an image here'}</h1>
-      <p className="gz-empty-hint">or <Button variant="primary" icon="folder-open" onClick={onOpen}>Open…</Button> <Kbd keys="Ctrl+O" /></p>
+      <h1 className="gz-empty-title">{over ? t('Drop to open') : t('Drop an image here')}</h1>
+      <p className="gz-empty-hint">{t('or||between dropping an image here and the button that opens one')} <Button variant="primary" icon="folder-open" onClick={onOpen}>{t('Open…')}</Button> <Kbd keys="Ctrl+O" /></p>
       {recent.length > 0 && (
         <div className="gz-empty-recent">
-          <div className="gz-empty-recent-head">Recent</div>
+          <div className="gz-empty-recent-head">{t('Recent||folders opened lately')}</div>
           {recent.map((r) => (
             <button key={r} type="button" className="gz-menu-item" onClick={() => onOpenRecent(r)}>
               <Icon name="folder" /><span className="gz-menu-item-label">{r}</span>

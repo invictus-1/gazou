@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { t } from './words';
 
 /** Red, green, blue and brightness histograms of an image, from a scaled-down copy. */
 export function Histogram({ img }: { img: HTMLImageElement }) {
@@ -29,7 +30,7 @@ export function Histogram({ img }: { img: HTMLImageElement }) {
   }, [img]);
   if (!paths) return null;
   return (
-    <svg className="app-histogram" viewBox="0 0 256 100" preserveAspectRatio="none" role="img" aria-label="Histogram">
+    <svg className="app-histogram" viewBox="0 0 256 100" preserveAspectRatio="none" role="img" aria-label={t('Histogram')}>
       <path d={paths[0]} fill="rgba(255,69,58,.55)" />
       <path d={paths[1]} fill="rgba(48,209,88,.5)" />
       <path d={paths[2]} fill="rgba(10,132,255,.55)" />

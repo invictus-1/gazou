@@ -20,8 +20,9 @@ import { isLightTheme, isTheme, SettingsDialog, SORTS, Theme } from './Settings'
 import { loadPrefs, Prefs, savePrefs } from './prefs';
 import { ProblemsDialog } from './Problems';
 import { DamagedDialog } from './Damaged';
+import { key, language, listed, num, sentence, sentences, setLanguage, t, tn } from './words';
 import {
-  Button, ContextMenu, Dialog, EmptyState, FileTitle, Icon, IconButton, Kbd, MenuItem, MetaList, Panel, PanelSection,
+  Button, ContextMenu, Dialog, EmptyState, FileTitle, Icon, IconButton, Kbd, keyName, MenuItem, MetaList, Panel, PanelSection,
   SegmentedControl, Slider, Toast, Toolbar, ToolbarDivider, ZoomControl,
 } from './ui';
 
@@ -42,34 +43,48 @@ type Ratio = 'free' | 'original' | '1:1' | '4:3' | '16:9';
 type Filter = 'all' | 'picks' | 'rejects' | 'unflagged' | 'rated' | 'stars3' | 'stars5';
 
 const LOSSES: Record<string, string> = {
-  video: 'the short video in it', picture: 'a second picture inside it (often for HDR)',
-  info: 'some of its written information', depth: 'its finest colours (more than 8 bits, or made for printing)',
+  video: key('the short video in it||one of the {things} saving would lose'), picture: key('a second picture inside it (often for HDR)||one of the {things} saving would lose'),
+  info: key('some of its written information||one of the {things} saving would lose'), depth: key('its finest colours (more than 8 bits, or made for printing)||one of the {things} saving would lose'),
 };
-const listed = (parts: string[]) => parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 
 const OPEN_EXTENSIONS = ['jpg', 'jpeg', 'jfif', 'png', 'gif', 'webp', 'avif', 'bmp', 'ico', 'svg', 'tif', 'tiff', 'heic', 'heif', ...RAW];
 const ZOOM_STEP = 1.25;
 const NO_RATING: Rating = { flag: 0, stars: 0 };
 
 const FILTERS: Array<[Filter, string]> = [
-  ['all', 'All images'], ['picks', 'Picks'], ['rejects', 'Rejects'], ['unflagged', 'Not picked or rejected'],
-  ['rated', 'Rated ★ and up'], ['stars3', 'Rated ★★★ and up'], ['stars5', 'Rated ★★★★★'],
+  ['all', key('All images')], ['picks', key('Picks')], ['rejects', key('Rejects')], ['unflagged', key('Not picked or rejected')],
+  ['rated', key('Rated ★ and up')], ['stars3', key('Rated ★★★ and up')], ['stars5', key('Rated ★★★★★')],
 ];
 const matches = (f: Filter, r: Rating = NO_RATING) =>
   f === 'all' || (f === 'picks' && r.flag === 1) || (f === 'rejects' && r.flag === 2) || (f === 'unflagged' && r.flag === 0)
   || (f === 'rated' && r.stars >= 1) || (f === 'stars3' && r.stars >= 3) || (f === 'stars5' && r.stars === 5);
 
 const SHORTCUTS: Array<[string, string]> = [
-  ['Previous / next image', '← / →'], ['First / last image', 'Home / End'], ['Zoom in / out', '+ / −, wheel'],
-  ['Fit to window / actual size', '0 / 1'], ['Rotate right / left', 'R / Shift+R'], ['Flip horizontal / vertical', 'H / V'],
-  ['Edit panel / Info panel', 'E / I'], ['Crop', 'C'], ['Markup (draw, arrows, text, blur)', 'M'], ['Colour picker', 'K'],
-  ['Save / Save as', 'Ctrl+S / Ctrl+Shift+S'], ['Export a copy (resize, convert)', 'Ctrl+E'], ['Undo / Redo', 'Ctrl+Z / Ctrl+Y'],
-  ['Copy image (with edits) / file path', 'Ctrl+C / Ctrl+Shift+C'], ['Paste an image', 'Ctrl+V'],
-  ['Pick / Reject / clear flag', 'P / X / U'], ['Stars', 'Ctrl+1 … Ctrl+5, Ctrl+0 clears'], ['Compare side by side', 'S'],
-  ['Delete (to Recycle Bin)', 'Delete'], ['Delete permanently', 'Shift+Delete'],
-  ['Fullscreen', 'F / F11'], ['Slideshow (Space pauses)', 'F5'], ['Show or hide filmstrip', 'T'], ['Keep on top', 'Ctrl+T'],
-  ['Open', 'Ctrl+O'], ['Settings', 'Ctrl+,'], ['Keyboard shortcuts', '?'], ['Close panel, leave a mode, exit fullscreen', 'Esc'],
+  [key('Previous / next image'), '← / →'], [key('First / last image'), 'Home / End'], [key('Zoom in / out'), '+ / −, wheel'],
+  [key('Fit to window / actual size'), '0 / 1'], [key('Rotate right / left'), 'R / Shift+R'], [key('Flip horizontal / vertical'), 'H / V'],
+  [key('Edit panel / Info panel'), 'E / I'], [key('Crop'), 'C'], [key('Markup (draw, arrows, text, blur)'), 'M'], [key('Colour picker'), 'K'],
+  [key('Save / Save as'), 'Ctrl+S / Ctrl+Shift+S'], [key('Export a copy (resize, convert)'), 'Ctrl+E'], [key('Undo / Redo'), 'Ctrl+Z / Ctrl+Y'],
+  [key('Copy image (with edits) / file path'), 'Ctrl+C / Ctrl+Shift+C'], [key('Paste an image'), 'Ctrl+V'],
+  [key('Pick / Reject / clear flag'), 'P / X / U'], [key('Stars'), 'Ctrl+1 … Ctrl+5, Ctrl+0 clears'], [key('Compare side by side'), 'S'],
+  [key('Delete (to Recycle Bin)'), 'Delete'], [key('Delete permanently'), 'Shift+Delete'],
+  [key('Fullscreen'), 'F / F11'], [key('Slideshow (Space pauses)'), 'F5'], [key('Show or hide filmstrip'), 'T'], [key('Keep on top'), 'Ctrl+T'],
+  [key('Open'), 'Ctrl+O'], [key('Settings'), 'Ctrl+,'], [key('Keyboard shortcuts'), '?'], [key('Close panel, leave a mode, exit fullscreen'), 'Esc'],
 ];
+
+/** What stands between the keys above. */
+const KEY_WORDS: Record<string, string> = {
+  wheel: key('wheel||of the mouse: zooms, like the keys + and −'), 'Ctrl+1 … Ctrl+5': key('Ctrl+1 … Ctrl+5||keys that give stars'), 'Ctrl+0 clears': key('Ctrl+0 clears||takes the stars away'),
+};
+/** What a photo says about itself: the names from src-tauri/src/lib.rs. */
+const EXIF: Record<string, string> = {
+  Location: key('Location||where a photo was taken'), Camera: key('Camera'), Lens: key('Lens'), Exposure: key('Exposure'), 'Focal length': key('Focal length'), Taken: key('Taken||when a photo was taken'),
+};
+/** "2026-12-12 16:40:05" */
+const taken = (v: string) => {
+  const [y, m, d, h, min, s] = v.split(/\D+/).map(Number);
+  const at = new Date(y, m - 1, d, h, min, s);
+  return language() === 'en' || !/^\d{4}\D\d\d\D\d\d \d\d:\d\d:\d\d$/.test(v) || isNaN(+at) || at.getMonth() !== m - 1 ? v : at.toLocaleString(language(), { dateStyle: 'medium', timeStyle: 'medium' });
+};
 
 const ls = {
   get: <T,>(k: string, d: T): T => { try { const v = localStorage.getItem('gazou.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -110,7 +125,7 @@ export default function App() {
       const o = original.current, kept = savedEdits();
       resetEdits();
       if (o && o.el.complete && o.el.naturalWidth) offerCopy(curPath, o.el, kept);
-      else say(`${baseName(curPath)} isn't in this folder any more, so your unsaved changes to it are gone too.`, 'danger');
+      else say(t("{name} isn't in this folder any more, so your unsaved changes to it are gone too.", { name: baseName(curPath) }), 'danger');
     }
     if (current) setCurPath(current.path);
   }, [found, current?.path]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -204,6 +219,7 @@ export default function App() {
   const toastTimer = useRef<number>();
   // The last undoable file action (rotation, delete) stays undoable with Ctrl+Z after its toast is gone.
   const lastUndo = useRef<(() => void) | null>(null);
+  const [, redraw] = useState(0);
   const say = useCallback((text: string, tone: ToastState['tone'] = 'neutral', icon?: ToastState['icon'], undo?: () => void) => {
     let wrapped: (() => void) | undefined;
     if (undo) {
@@ -217,14 +233,14 @@ export default function App() {
 
   /* ---------- updates: a quiet daily check ---------- */
   useAutoUpdateCheck((latest) => setToast({
-    id: Date.now(), text: `Gazou ${latest} is available`, tone: 'neutral', icon: 'download',
-    action: { label: 'View', run: () => setDialog({ kind: 'updates' }) },
+    id: Date.now(), text: t('Gazou {version} is available', { version: latest }), tone: 'neutral', icon: 'download',
+    action: { label: t('View||button: opens the page about the update'), run: () => setDialog({ kind: 'updates' }) },
   }));
 
   /* ---------- said once after Gazou ended without closing ---------- */
   useEffect(() => {
     const ask = () => api.endedBadly().then((who) => {
-      if (who) setToast({ id: Date.now(), text: who === 'last' ? 'Gazou ended without closing last time.' : 'Another Gazou window ended without closing.', tone: 'neutral', action: { label: 'Look', run: () => setDialog({ kind: 'problems' }) } });
+      if (who) setToast({ id: Date.now(), text: who === 'last' ? t('Gazou ended without closing last time.') : t('Another Gazou window ended without closing.'), tone: 'neutral', action: { label: t('Look||button: opens the list of problems'), run: () => setDialog({ kind: 'problems' }) } });
     }, () => {});
     ask();
     // Another window's end is heard of later, so it's said when someone is back at this one.
@@ -291,11 +307,11 @@ export default function App() {
   /** Waits until every pick and star is saved. If one couldn't be, it says so with this advice, and gives false. */
   const marksSaved = async (advice: string) => {
     const q = marksQueue.current, failed = q.failed;
-    const slow = window.setTimeout(() => say('Saving your picks and stars…'), 500);
+    const slow = window.setTimeout(() => say(t('Saving your picks and stars…')), 500);
     while (q.waiting) await q.last;
     clearTimeout(slow);
     if (q.failed === failed) return true;
-    say(`${errText(q.error)} ${advice}`, 'danger');
+    say(sentences(sentence(errText(q.error)), advice), 'danger');
     return false;
   };
   const marksSavedRef = useRef(marksSaved);
@@ -313,7 +329,7 @@ export default function App() {
     try {
       const f = await listing;
       if (!f || n !== opens.current) return;
-      if (!f.files.length) { say('No images in that folder.', 'danger'); return; }
+      if (!f.files.length) { say(t('No images in that folder.'), 'danger'); return; }
       // Asked here again: a slow drive leaves time to begin an edit meanwhile.
       guardRef.current(() => {
         leaveImage();
@@ -383,7 +399,7 @@ export default function App() {
   }, [refreshIfNew]);
 
   const pickFile = useCallback(async () => {
-    const p = await openDialog({ multiple: false, directory: false, filters: [{ name: 'Images', extensions: OPEN_EXTENSIONS }] });
+    const p = await openDialog({ multiple: false, directory: false, filters: [{ name: t('Images'), extensions: OPEN_EXTENSIONS }] });
     if (typeof p === 'string') openPath(p);
   }, [openPath]);
 
@@ -405,7 +421,7 @@ export default function App() {
     api.launchPath().then((p) => { if (p) setOpening(p); }, () => {});
     const launched = first.catch(async (e) => {
       const p = await api.launchPath().catch(() => null);
-      throw p ? `Couldn't open ${p}. The computer or drive it's on didn't answer, or the picture isn't there any more.` : e;
+      throw p ? t("Couldn't open {file}. The computer or drive it's on didn't answer, or the picture isn't there any more.", { file: p }) : e;
     });
     openFolder(launched).finally(show);
     first.then((one) => {
@@ -629,15 +645,15 @@ export default function App() {
     const v = visualRef.current;
     if (!v || !canRotateOnDisk(v.path)) return;
     const p = v.path, upTo = v.turns;
-    const t = (((upTo - v.sent) % 4) + 4) % 4;
+    const n = (((upTo - v.sent) % 4) + 4) % 4;
     // Turned all the way round: nothing to write.
-    const next = t ? { ...v, sent: upTo } : v.sent === v.drawn ? null : { ...v, turns: v.sent };
+    const next = n ? { ...v, sent: upTo } : v.sent === v.drawn ? null : { ...v, turns: v.sent };
     visualRef.current = next; setVisualTurns(next);
-    if (!t) return;
+    if (!n) return;
     try {
-      const saved = await writeRotation(p, t);
+      const saved = await writeRotation(p, n);
       setVisualTurns((x) => (x?.path === p ? { ...x, baked: upTo, awaiting: saved.modified } : x));
-      say('Rotated and saved', 'success', 'check', () => { writeRotation(p, 4 - t).then(() => say(`Turned ${baseName(p)} back`, 'success', 'check'), (e) => say(errText(e), 'danger')); });
+      say(t('Rotated and saved'), 'success', 'check', () => { writeRotation(p, 4 - n).then(() => say(t('Turned {name} back', { name: baseName(p) }), 'success', 'check'), (e) => say(errText(e), 'danger')); });
     } catch (e) {
       setVisualTurns((x) => (x?.path === p ? null : x));
       say(errText(e), 'danger');
@@ -662,7 +678,7 @@ export default function App() {
       if (cropMode) setCropRect((r) => rotateRect(r, d));
       return;
     }
-    if (!onDisk) say(`Rotation isn't saved for ${ext(p).toUpperCase()} files.${canEdit(p) ? ' Save as… keeps a rotated copy.' : ''}`, 'neutral', 'info');
+    if (!onDisk) say(canEdit(p) ? t("Rotation isn't saved for {type} files. Save as… keeps a rotated copy.", { type: ext(p).toUpperCase() }) : t("Rotation isn't saved for {type} files.", { type: ext(p).toUpperCase() }), 'neutral', 'info');
     const v = visualRef.current;
     const next = v && v.path === p ? { ...v, turns: v.turns + d } : { path: p, turns: d, sent: 0, drawn: 0, baked: 0 };
     visualRef.current = next; setVisualTurns(next);
@@ -673,7 +689,7 @@ export default function App() {
 
   const flip = useCallback((axis: 'h' | 'v') => {
     if (!current || !showingRef.current) return;
-    if (!canEdit(current.path)) { say("Flipping isn't available for this file type.", 'neutral', 'info'); return; }
+    if (!canEdit(current.path)) { say(t("Flipping isn't available for this file type."), 'neutral', 'info'); return; }
     applyEdit((e) => {
       const c = e.crop;
       if (axis === 'h') return { ...e, flipH: !e.flipH, crop: c && { ...c, x: 1 - c.x - c.w } };
@@ -689,7 +705,7 @@ export default function App() {
     if (!v || v.path !== path) return false;
     if (!canRotateOnDisk(path)) { if (v.turns) applyEdit((e) => e, 'adopt'); return false; }
     flushRotation.current();
-    say('Saving the rotation first. Try again in a moment.', 'neutral', 'info');
+    say(t('Saving the rotation first. Try again in a moment.'), 'neutral', 'info');
     return true;
   };
 
@@ -712,7 +728,7 @@ export default function App() {
   };
   const startCrop = () => {
     if (!current || !showingRef.current || compare) return;
-    if (!canEdit(current.path)) { say("Cropping isn't available for this file type.", 'neutral', 'info'); return; }
+    if (!canEdit(current.path)) { say(t("Cropping isn't available for this file type."), 'neutral', 'info'); return; }
     if (rotationBusy()) return;
     setPanel('edit'); setMarkTool(null);
     setCropRect(edits.crop ?? WHOLE);
@@ -727,7 +743,7 @@ export default function App() {
   /* ---------- markup ---------- */
   const startMarkup = () => {
     if (!current || !showingRef.current || compare) return;
-    if (!canEdit(current.path)) { say(`Markup isn't available for ${ext(current.path).toUpperCase()} files.`, 'neutral', 'info'); return; }
+    if (!canEdit(current.path)) { say(t("Markup isn't available for {type} files.", { type: ext(current.path).toUpperCase() }), 'neutral', 'info'); return; }
     if (rotationBusy()) return;
     if (cropMode) applyCrop();
     setPicker(false);
@@ -769,10 +785,10 @@ export default function App() {
     if (canRotateOnDisk(path) && rotationBusy()) return false;
     const to = target ?? current.path;
     const toExt = ext(to);
-    if (!saveableExt(toExt)) { say(`Can't save as .${toExt}. Choose JPEG, PNG, WebP, BMP or TIFF.`, 'danger'); return false; }
+    if (!saveableExt(toExt)) { say(t("Can't save as .{ext}. Choose JPEG, PNG, WebP, BMP or TIFF.", { ext: toExt }), 'danger'); return false; }
     // Ctrl+S held down: the first one saves.
     if (saveRun.current && !target) return saveRun.current;
-    if (saveRun.current) { say('Still saving. Try again in a moment.', 'neutral', 'info'); return false; }
+    if (saveRun.current) { say(t('Still saving. Try again in a moment.'), 'neutral', 'info'); return false; }
     const run = async () => {
       try {
         const over = to.toLowerCase() === current.path.toLowerCase();
@@ -781,7 +797,7 @@ export default function App() {
         const { lost, lossless } = over ? await api.wouldLose(from) : { lost: [], lossless: false };
         if (lost.length && !agreed.current.has(current.path)) {
           if (pathRef.current === current.path) setDialog({ kind: 'lossy', path: current.path, lost, then });
-          else say(`${current.name} wasn't saved`, 'danger');
+          else say(t("{name} wasn't saved", { name: current.name }), 'danger');
           return false;
         }
         const edits = savedEdits();
@@ -796,14 +812,14 @@ export default function App() {
           unseen.current = here && !all ? { path: current.path, modified: saved.modified } : null;
           setAllFiles((fs) => fs.map((f) => (f.path === current.path ? { ...f, modified: here && !all ? f.modified : saved.modified, size: saved.size, stamp: saved.stamp } : f)));
           if (all) resetEdits();
-          say(`Saved ${current.name}`, 'success', 'check');
+          say(t('Saved {name}', { name: current.name }), 'success', 'check');
         } else {
           if (all) {
             resetEdits();
             setVisualTurns(null);
             if (dirKey(dirName(to)) === dirKey(folder)) await openPath(to);
           }
-          say(`Saved ${baseName(to)}`, 'success', 'check');
+          say(t('Saved {name}', { name: baseName(to) }), 'success', 'check');
         }
         return all;
       } catch (e) {
@@ -828,7 +844,7 @@ export default function App() {
       to = await saveDialog({ defaultPath: def, filters: [
         { name: 'JPEG', extensions: ['jpg', 'jpeg'] }, { name: 'PNG', extensions: ['png'] }, { name: 'WebP', extensions: ['webp'] },
         { name: 'BMP', extensions: ['bmp'] }, { name: 'TIFF', extensions: ['tif', 'tiff'] }] });
-    } catch (err) { say(`Nothing was saved: the Save dialog didn't open. ${errText(err)}`, 'danger'); return false; }
+    } catch (err) { say(sentences(t("Nothing was saved: the Save dialog didn't open."), errText(err)), 'danger'); return false; }
     if (!to) return false;
     return doSave(to);
   }, [current, doSave, paths, say]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -837,8 +853,8 @@ export default function App() {
    * (and the picture in memory) lasts a minute, or until another message takes its place. */
   const offerCopy = (gone: string, el: HTMLImageElement, e: Edits, why = '') => setToast({
     id: Date.now(), tone: 'danger', ms: 60_000, rescue: true,
-    text: why || `${baseName(gone)} isn't in this folder any more. Your changes to it aren't saved.`,
-    action: { label: 'Save a copy', run: () => { void saveCopy(gone, el, e); } },
+    text: why || t("{name} isn't in this folder any more. Your changes to it aren't saved.", { name: baseName(gone) }),
+    action: { label: t('Save a copy'), run: () => { void saveCopy(gone, el, e); } },
   });
   const saveCopy = async (gone: string, el: HTMLImageElement, e: Edits) => {
     const x = ext(gone);
@@ -847,16 +863,16 @@ export default function App() {
       to = await saveDialog({ defaultPath: `${gone.replace(/\.[^.\\/]+$/, '')}-edited.${saveableExt(x) ? x : 'jpg'}`, filters: [
         { name: 'JPEG', extensions: ['jpg', 'jpeg'] }, { name: 'PNG', extensions: ['png'] }, { name: 'WebP', extensions: ['webp'] },
         { name: 'BMP', extensions: ['bmp'] }, { name: 'TIFF', extensions: ['tif', 'tiff'] }] });
-    } catch (err) { offerCopy(gone, el, e, `Nothing was saved: the Save dialog didn't open. ${errText(err).replace(/\.?$/, '.')} Your changes to ${baseName(gone)} are still kept for a minute.`); return; }
+    } catch (err) { offerCopy(gone, el, e, sentences(t("Nothing was saved: the Save dialog didn't open."), sentence(errText(err)), t('Your changes to {name} are still kept for a minute.', { name: baseName(gone) }))); return; }
     if (!to) { offerCopy(gone, el, e); return; }
     const toExt = ext(to);
-    if (!saveableExt(toExt)) { offerCopy(gone, el, e, `Can't save as .${toExt}. Choose JPEG, PNG, WebP, BMP or TIFF.`); return; }
+    if (!saveableExt(toExt)) { offerCopy(gone, el, e, t("Can't save as .{ext}. Choose JPEG, PNG, WebP, BMP or TIFF.", { ext: toExt })); return; }
     try {
       // No source: the file it came from is gone, and another one by that name may be in its place.
       await api.saveImage(to, await encode(el, e, toExt));
-      say(`Saved ${baseName(to)}`, 'success', 'check');
+      say(t('Saved {name}', { name: baseName(to) }), 'success', 'check');
     } catch (err) {
-      offerCopy(gone, el, e, `${errText(err).replace(/\.?$/, '.')} Your changes to ${baseName(gone)} are still kept for a minute.`);
+      offerCopy(gone, el, e, sentences(sentence(errText(err)), t('Your changes to {name} are still kept for a minute.', { name: baseName(gone) })));
     }
   };
 
@@ -870,8 +886,8 @@ export default function App() {
     if (!current) return false;
     try {
       await api.saveImage(to, bytes, current, keep);
-      setToast({ id: Date.now(), text: `Exported ${baseName(to)} (${formatBytes(bytes.length)})`, tone: 'success', icon: 'check',
-        action: { label: 'Show', run: () => api.showInFolder(to) } });
+      setToast({ id: Date.now(), text: t('Exported {name} ({size})', { name: baseName(to), size: formatBytes(bytes.length) }), tone: 'success', icon: 'check',
+        action: { label: t('Show||button: shows the saved file in its folder'), run: () => api.showInFolder(to) } });
       if (dirKey(dirName(to)) === dirKey(folder)) refreshList();
       return true;
     } catch (e) { say(errText(e), 'danger'); return false; }
@@ -914,7 +930,7 @@ export default function App() {
     }
     if (failed) throw failed.e;
   };
-  const del = async (p: string, done = 'Moved to Recycle Bin') => {
+  const del = async (p: string, done = t('Moved to Recycle Bin')) => {
     await flushRotation.current();
     try {
       await api.deleteToTrash(p);
@@ -925,7 +941,7 @@ export default function App() {
       });
     } catch (e) {
       if (e === 'no-bin') setDialog({ kind: 'delete', path: p, noBin: true });
-      else say(`Can't delete ${baseName(p)}. ${errText(e)}`, 'danger');
+      else say(sentences(t("Can't delete {name}.", { name: baseName(p) }), errText(e)), 'danger');
     }
   };
 
@@ -933,7 +949,7 @@ export default function App() {
 
   const delPermanently = async (p: string) => {
     await flushRotation.current();
-    try { await api.deletePermanently(p); dropRating(p); removeFromList(p); say(`Deleted ${baseName(p)}`, 'neutral', 'trash'); }
+    try { await api.deletePermanently(p); dropRating(p); removeFromList(p); say(t('Deleted {name}', { name: baseName(p) }), 'neutral', 'trash'); }
     catch (e) { say(errText(e), 'danger'); }
   };
 
@@ -943,7 +959,7 @@ export default function App() {
     const gone: Array<[string, Promise<Rating>]> = [];
     for (const p of list) {
       try { await api.deleteToTrash(p); gone.push([p, dropRating(p)]); } catch (e) {
-        if (e === 'no-bin') { say('This drive has no Recycle Bin, so the rejected images are still there.', 'danger'); break; }
+        if (e === 'no-bin') { say(t('This drive has no Recycle Bin, so the rejected images are still there.'), 'danger'); break; }
         // In use or missing: left alone.
       }
     }
@@ -959,7 +975,8 @@ export default function App() {
     }
     setFilter('all');
     const failed = list.length - gone.length;
-    say(`Moved ${gone.length} rejected image${gone.length === 1 ? '' : 's'} to the Recycle Bin${failed ? ` (${failed} couldn't be moved)` : ''}`, 'neutral', 'trash', async () => {
+    say(failed ? tn(gone.length, "Moved {n} rejected image to the Recycle Bin ({failed} couldn't be moved)", "Moved {n} rejected images to the Recycle Bin ({failed} couldn't be moved)", { failed })
+      : tn(gone.length, 'Moved {n} rejected image to the Recycle Bin', 'Moved {n} rejected images to the Recycle Bin'), 'neutral', 'trash', async () => {
       for (const [p, before] of gone) { try { await restore(p, before); } catch { /* already restored */ } }
       changes.current++;
       refreshList();
@@ -1002,7 +1019,7 @@ export default function App() {
       const saved = changeMarks(() => api.moveRating(f.path, to, flag));
       setRatings((rs) => { const n = { ...rs }; delete n[f.name.toLowerCase()]; return n; });
       removeFromList(f.path);
-      say(`${flag === 1 ? 'Picked' : 'Rejected'}, moved to ${baseName(dest)}`, 'neutral', flag === 1 ? 'pick' : 'reject', async () => {
+      say(flag === 1 ? t('Picked, moved to {folder}', { folder: baseName(dest) }) : t('Rejected, moved to {folder}', { folder: baseName(dest) }), 'neutral', flag === 1 ? 'pick' : 'reject', async () => {
         try {
           const back = await api.moveToFolder(to, dirName(f.path));
           await saved.then((before) => changeMarks(() => api.moveRating(to, back, before.flag))).catch((e) => say(errText(e), 'danger'));
@@ -1019,7 +1036,7 @@ export default function App() {
       const action = flag === 1 ? prefs.pickAction : prefs.rejectAction;
       // Already in the default "Picks" / "Rejects" folder: just mark it.
       const inPlace = !(flag === 1 ? prefs.pickFolder : prefs.rejectFolder) && baseName(dirName(current.path)).toLowerCase() === (flag === 1 ? 'picks' : 'rejects');
-      if (action === 'recycle' && flag === 2) { guard(() => del(current.path, 'Rejected, moved to the Recycle Bin')); return; }
+      if (action === 'recycle' && flag === 2) { guard(() => del(current.path, t('Rejected, moved to the Recycle Bin'))); return; }
       if (action === 'move' && !inPlace) { guard(() => flagAndMove(current, flag)); return; }
     }
     rate({ flag: was === flag ? 0 : flag }, was !== flag);
@@ -1029,12 +1046,12 @@ export default function App() {
   const culling = prefs.culling;
   // Pick and reject turned off: show everything again.
   useEffect(() => { if (!culling && filter !== 'all') setFilter('all'); }, [culling]); // eslint-disable-line react-hooks/exhaustive-deps
-  const cullingOff = () => setToast({ id: Date.now(), text: 'Pick and reject is off.', tone: 'neutral', icon: 'pick',
-    action: { label: 'Turn on', run: () => setPrefs((p) => ({ ...p, culling: true })) } });
+  const cullingOff = () => setToast({ id: Date.now(), text: t('Pick and reject is off.'), tone: 'neutral', icon: 'pick',
+    action: { label: t('Turn on'), run: () => setPrefs((p) => ({ ...p, culling: true })) } });
 
   const chooseFilter = (f: Filter) => {
     if (f !== 'all' && !allFiles.some((x) => matches(f, ratings[x.name.toLowerCase()]))) {
-      say(`No images here match "${FILTERS.find(([v]) => v === f)![1]}" yet.`, 'neutral', 'info');
+      say(t('No images here match "{filter}" yet.', { filter: t(FILTERS.find(([v]) => v === f)![1]) }), 'neutral', 'info');
       return;
     }
     guard(() => {
@@ -1048,8 +1065,8 @@ export default function App() {
     if (filter !== 'all' && allFiles.length && !files.length) {
       setFilter('all');
       // An offer to save a vanished picture's edits stays: it says this too.
-      setToast((t) => t?.rescue ? { ...t, text: `${t.text} All images are shown again.` }
-        : { id: Date.now(), text: 'Nothing left to show with that filter, so all images are shown.', tone: 'neutral', icon: 'info' });
+      setToast((now) => now?.rescue ? { ...now, text: sentences(now.text, t('All images are shown again.')) }
+        : { id: Date.now(), text: t('Nothing left to show with that filter, so all images are shown.'), tone: 'neutral', icon: 'info' });
     }
   }, [filter, allFiles.length, files.length, say]);
 
@@ -1074,21 +1091,21 @@ export default function App() {
       // What you see: edits and markup included. AVIF and SVG only the page can draw.
       if (o && (edited || ['avif', 'svg'].includes(ext(current.path)))) {
         await api.copyPng(await encode(o.el, savedEdits(), 'png'));
-        say(edited ? 'Copied the edited image' : 'Copied image', 'success', 'check');
+        say(edited ? t('Copied the edited image') : t('Copied image'), 'success', 'check');
       } else {
-        await api.copyImage(current.path); say('Copied image', 'success', 'check');
+        await api.copyImage(current.path); say(t('Copied image'), 'success', 'check');
       }
     } catch (e) { say(errText(e), 'danger'); }
   }, [current, edited, edits, cropMode, cropRect, say]); // eslint-disable-line react-hooks/exhaustive-deps
   const copyPath = useCallback(async () => {
     if (!current) return;
-    await api.copyText(current.path); say('Copied file path', 'success', 'check');
+    await api.copyText(current.path); say(t('Copied file path'), 'success', 'check');
   }, [current, say]);
   const paste = useCallback(async () => {
     try {
       const p = await api.pasteClipboard();
       if (p) guard(() => openPath(p));
-      else say('Nothing to paste. Copy an image, or an image file in File Explorer, first.', 'neutral', 'info');
+      else say(t('Nothing to paste. Copy an image, or an image file in File Explorer, first.'), 'neutral', 'info');
     } catch (e) { say(errText(e), 'danger'); }
   }, [guard, openPath, say]);
   const setWallpaper = useCallback(async () => {
@@ -1098,7 +1115,7 @@ export default function App() {
       // Windows may not read these itself.
       if (o && ['avif', 'svg', 'webp'].includes(ext(current.path))) await api.setWallpaperPng(await encode(o.el, NO_EDITS, 'png'));
       else await api.setWallpaper(current.path);
-      say('Set as desktop background', 'success', 'check');
+      say(t('Set as desktop background'), 'success', 'check');
     } catch (e) { say(errText(e), 'danger'); }
   }, [current, say]);
   const dragOut = useCallback((p: string) => {
@@ -1170,63 +1187,63 @@ export default function App() {
     const count = (f: Filter) => allFiles.filter((x) => matches(f, ratings[x.name.toLowerCase()])).length;
     return [
       ...(culling ? [
-        { header: 'Show' },
-        ...FILTERS.map(([f, label]): MenuItem => ({ icon: 'blank', label: `${label} (${count(f)})`, checked: filter === f, run: () => chooseFilter(f) })),
+        { header: t('Show||above the list of which images are shown: all, picks, rejects') },
+        ...FILTERS.map(([f, label]): MenuItem => ({ icon: 'blank', label: `${t(label)} (${num(count(f))})`, checked: filter === f, run: () => chooseFilter(f) })),
         '-',
       ] as MenuItem[] : []),
-      { header: 'Sort by' },
-      ...SORTS.map(([by, label]): MenuItem => ({ icon: 'blank', label, checked: prefs.sortBy === by, run: () => setPrefs({ ...prefs, sortBy: by }) })),
-      { icon: 'blank', label: 'Reverse order', checked: prefs.sortDesc, disabled: prefs.sortBy === 'windows', run: () => setPrefs({ ...prefs, sortDesc: !prefs.sortDesc }) },
+      { header: t('Sort by') },
+      ...SORTS.map(([by, label]): MenuItem => ({ icon: 'blank', label: t(label), checked: prefs.sortBy === by, run: () => setPrefs({ ...prefs, sortBy: by }) })),
+      { icon: 'blank', label: t('Reverse order'), checked: prefs.sortDesc, disabled: prefs.sortBy === 'windows', run: () => setPrefs({ ...prefs, sortDesc: !prefs.sortDesc }) },
       '-',
-      { icon: 'pick', label: 'Pick and reject', checked: culling, run: () => setPrefs({ ...prefs, culling: !culling }) },
-      ...(culling ? [{ icon: 'trash', label: `Move rejects to Recycle Bin… (${rejects.length})`, danger: true, disabled: !rejects.length, run: () => {
+      { icon: 'pick', label: t('Pick and reject'), checked: culling, run: () => setPrefs({ ...prefs, culling: !culling }) },
+      ...(culling ? [{ icon: 'trash', label: t('Move rejects to Recycle Bin… ({n})', { n: num(rejects.length) }), danger: true, disabled: !rejects.length, run: () => {
         const ask = () => setDialog({ kind: 'rejects', paths: rejects.map((f) => f.path) });
         if (r.flag === 2) guard(ask); else ask();
       } }] as MenuItem[] : []),
     ];
   };
   const moreItems = (): MenuItem[] => [
-    { icon: 'folder-open', label: 'Open…', shortcut: 'Ctrl+O', run: () => guard(pickFile) },
-    { icon: 'paste', label: 'Paste image', shortcut: 'Ctrl+V', run: paste },
-    { icon: 'save', label: 'Save as…', shortcut: 'Ctrl+Shift+S', run: saveAs, disabled: !current || !original.current },
-    { icon: 'export', label: 'Export a copy…', shortcut: 'Ctrl+E', run: startExport, disabled: !showing || !!compare },
+    { icon: 'folder-open', label: t('Open…'), shortcut: 'Ctrl+O', run: () => guard(pickFile) },
+    { icon: 'paste', label: t('Paste image'), shortcut: 'Ctrl+V', run: paste },
+    { icon: 'save', label: t('Save as…'), shortcut: 'Ctrl+Shift+S', run: saveAs, disabled: !current || !original.current },
+    { icon: 'export', label: t('Export a copy…'), shortcut: 'Ctrl+E', run: startExport, disabled: !showing || !!compare },
     '-',
-    { icon: 'copy', label: edited ? 'Copy edited image' : 'Copy image', shortcut: 'Ctrl+C', run: copyImage, disabled: !showing },
-    { icon: 'link', label: 'Copy file path', shortcut: 'Ctrl+Shift+C', run: copyPath, disabled: !current },
-    { icon: 'folder', label: 'Show in folder', run: () => current && api.showInFolder(current.path), disabled: !current },
-    { icon: 'open-with', label: 'Open with…', run: () => current && api.openWith(current.path), disabled: !current },
-    { icon: 'wallpaper', label: 'Set as desktop background', run: setWallpaper, disabled: !showing },
+    { icon: 'copy', label: edited ? t('Copy edited image') : t('Copy image'), shortcut: 'Ctrl+C', run: copyImage, disabled: !showing },
+    { icon: 'link', label: t('Copy file path'), shortcut: 'Ctrl+Shift+C', run: copyPath, disabled: !current },
+    { icon: 'folder', label: t('Show in folder'), run: () => current && api.showInFolder(current.path), disabled: !current },
+    { icon: 'open-with', label: t('Open with…'), run: () => current && api.openWith(current.path), disabled: !current },
+    { icon: 'wallpaper', label: t('Set as desktop background'), run: setWallpaper, disabled: !showing },
     '-',
-    { icon: 'compare', label: compare ? 'Stop comparing' : 'Compare side by side', shortcut: 'S', run: () => (compare ? setCompare(null) : startCompare()), disabled: files.length < 2 },
-    { icon: 'eyedropper', label: 'Colour picker', shortcut: 'K', run: () => setPicker((v) => !v), disabled: !showing || !!compare },
-    { icon: 'play', label: 'Slideshow', shortcut: 'F5', run: startSlideshow, disabled: files.length < 2 },
-    { icon: 'film', label: film ? 'Hide filmstrip' : 'Show filmstrip', shortcut: 'T', run: () => setFilm((f) => !f) },
-    { icon: 'pin', label: 'Keep on top', shortcut: 'Ctrl+T', checked: onTop, run: () => setOnTop((v) => !v) },
-    { icon: 'brightness', label: isLightTheme(shownTheme) ? 'Dark theme' : 'Light theme', run: () => setTheme(isLightTheme(shownTheme) ? 'dark' : 'light') },
-    { icon: 'settings', label: 'Settings', shortcut: 'Ctrl+,', run: () => setDialog({ kind: 'settings' }) },
-    { icon: 'keyboard', label: 'Keyboard shortcuts', shortcut: '?', run: () => setDialog({ kind: 'shortcuts' }) },
-    { icon: 'download', label: 'Check for updates…', run: () => setDialog({ kind: 'updates' }) },
+    { icon: 'compare', label: compare ? t('Stop comparing') : t('Compare side by side'), shortcut: 'S', run: () => (compare ? setCompare(null) : startCompare()), disabled: files.length < 2 },
+    { icon: 'eyedropper', label: t('Colour picker'), shortcut: 'K', run: () => setPicker((v) => !v), disabled: !showing || !!compare },
+    { icon: 'play', label: t('Slideshow'), shortcut: 'F5', run: startSlideshow, disabled: files.length < 2 },
+    { icon: 'film', label: film ? t('Hide filmstrip') : t('Show filmstrip'), shortcut: 'T', run: () => setFilm((f) => !f) },
+    { icon: 'pin', label: t('Keep on top'), shortcut: 'Ctrl+T', checked: onTop, run: () => setOnTop((v) => !v) },
+    { icon: 'brightness', label: isLightTheme(shownTheme) ? t('Dark theme') : t('Light theme'), run: () => setTheme(isLightTheme(shownTheme) ? 'dark' : 'light') },
+    { icon: 'settings', label: t('Settings'), shortcut: 'Ctrl+,', run: () => setDialog({ kind: 'settings' }) },
+    { icon: 'keyboard', label: t('Keyboard shortcuts'), shortcut: '?', run: () => setDialog({ kind: 'shortcuts' }) },
+    { icon: 'download', label: t('Check for updates…'), run: () => setDialog({ kind: 'updates' }) },
   ];
   const r = ratingOf(current);
   const contextItems = (): MenuItem[] => [
-    { icon: 'copy', label: edited ? 'Copy edited image' : 'Copy image', shortcut: 'Ctrl+C', run: copyImage, disabled: !showing },
-    { icon: 'link', label: 'Copy file path', shortcut: 'Ctrl+Shift+C', run: copyPath },
-    { icon: 'folder', label: 'Show in folder', run: () => current && api.showInFolder(current.path) },
-    { icon: 'open-with', label: 'Open with…', run: () => current && api.openWith(current.path) },
+    { icon: 'copy', label: edited ? t('Copy edited image') : t('Copy image'), shortcut: 'Ctrl+C', run: copyImage, disabled: !showing },
+    { icon: 'link', label: t('Copy file path'), shortcut: 'Ctrl+Shift+C', run: copyPath },
+    { icon: 'folder', label: t('Show in folder'), run: () => current && api.showInFolder(current.path) },
+    { icon: 'open-with', label: t('Open with…'), run: () => current && api.openWith(current.path) },
     ...(culling ? ['-',
-      { icon: 'pick', label: r.flag === 1 ? 'Unpick' : 'Pick', shortcut: 'P', run: () => toggleFlag(1) },
-      { icon: 'reject', label: r.flag === 2 ? 'Unreject' : 'Reject', shortcut: 'X', run: () => toggleFlag(2) },
+      { icon: 'pick', label: r.flag === 1 ? t('Unpick') : t('Pick'), shortcut: 'P', run: () => toggleFlag(1) },
+      { icon: 'reject', label: r.flag === 2 ? t('Unreject') : t('Reject'), shortcut: 'X', run: () => toggleFlag(2) },
     ] as MenuItem[] : []),
     '-',
-    { icon: 'rotate-right', label: 'Rotate right', shortcut: 'R', run: () => rotate(1), disabled: !showing || !!compare },
-    { icon: 'rotate-left', label: 'Rotate left', shortcut: 'Shift+R', run: () => rotate(-1), disabled: !showing || !!compare },
-    { icon: 'crop', label: 'Crop', shortcut: 'C', run: startCrop, disabled: !showing || !editable || !!compare },
-    { icon: 'markup', label: 'Markup', shortcut: 'M', run: startMarkup, disabled: !showing || !editable || !!compare },
-    { icon: 'export', label: 'Export a copy…', shortcut: 'Ctrl+E', run: startExport, disabled: !showing || !!compare },
-    { icon: 'wallpaper', label: 'Set as desktop background', run: setWallpaper, disabled: !showing },
+    { icon: 'rotate-right', label: t('Rotate right'), shortcut: 'R', run: () => rotate(1), disabled: !showing || !!compare },
+    { icon: 'rotate-left', label: t('Rotate left'), shortcut: 'Shift+R', run: () => rotate(-1), disabled: !showing || !!compare },
+    { icon: 'crop', label: t('Crop'), shortcut: 'C', run: startCrop, disabled: !showing || !editable || !!compare },
+    { icon: 'markup', label: t('Markup'), shortcut: 'M', run: startMarkup, disabled: !showing || !editable || !!compare },
+    { icon: 'export', label: t('Export a copy…'), shortcut: 'Ctrl+E', run: startExport, disabled: !showing || !!compare },
+    { icon: 'wallpaper', label: t('Set as desktop background'), run: setWallpaper, disabled: !showing },
     '-',
-    { icon: 'info', label: 'Info', shortcut: 'I', run: () => setPanel('info') },
-    { icon: 'trash', label: 'Delete', shortcut: 'Delete', danger: true, run: askDelete },
+    { icon: 'info', label: t('Info'), shortcut: 'I', run: () => setPanel('info') },
+    { icon: 'trash', label: t('Delete'), shortcut: 'Delete', danger: true, run: askDelete },
   ];
 
   /* ---------- keyboard: one handler, capture phase, so ← → always work ---------- */
@@ -1324,7 +1341,7 @@ export default function App() {
       if (!unsavedRef.current && !rotateTimer.current && !writes.current.running && !marksQueue.current.waiting) return;
       e.preventDefault();
       await flushRotation.current();
-      if (!(await marksSavedRef.current('Close Gazou once more to leave all the same.'))) return;
+      if (!(await marksSavedRef.current(t('Close Gazou once more to leave all the same.')))) return;
       if (!unsavedRef.current) { w.destroy(); return; }
       setDialog({ kind: 'unsaved', path: closePath.current, then: () => { unsavedRef.current = false; w.destroy(); } });
     });
@@ -1336,8 +1353,8 @@ export default function App() {
     if (!viewError || !current) return;
     const heic = /HEIC/.test(viewError), raw = /Raw Image Extension/.test(viewError);
     if (!heic && !raw) return;
-    setToast({ id: Date.now(), text: heic ? 'HEIC needs two free extensions from the Microsoft Store.' : 'Windows can open this RAW file with a free extension.', tone: 'neutral', icon: 'download',
-      action: { label: 'Get it', run: () => { if (heic) { api.openStore('hevc'); api.openStore('heif'); } else api.openStore('raw'); } } });
+    setToast({ id: Date.now(), text: heic ? t('HEIC needs two free extensions from the Microsoft Store.') : t('Windows can open this RAW file with a free extension.'), tone: 'neutral', icon: 'download',
+      action: { label: t('Get it'), run: () => { if (heic) { api.openStore('hevc'); api.openStore('heif'); } else api.openStore('raw'); } } });
   }, [viewError]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Marks a divider that wrapped to the start or end of a row of the top bar, so it can be hidden there.
@@ -1374,35 +1391,35 @@ export default function App() {
       onScrollCapture={(e) => { const bar = e.target as HTMLElement; bar.style.setProperty('--bar-scroll', `${bar.scrollLeft}px`); }}>
       <Toolbar>
         <FileTitle name={current.name} index={index + 1} total={files.length} />
-        {culling && filter !== 'all' && <span className="app-filter-chip" title="Only some images are shown">{FILTERS.find(([f]) => f === filter)![1]}</span>}
-        {culling && <div className="app-rating" role="group" aria-label="Rating">
-          <IconButton icon="pick" label={r.flag === 1 ? 'Picked' : 'Pick'} shortcut="P" active={r.flag === 1} className="app-rate-pick" onClick={() => toggleFlag(1)} />
-          <IconButton icon="reject" label={r.flag === 2 ? 'Rejected' : 'Reject'} shortcut="X" active={r.flag === 2} className="app-rate-reject" onClick={() => toggleFlag(2)} />
+        {culling && filter !== 'all' && <span className="app-filter-chip" title={t('Only some images are shown')}>{t(FILTERS.find(([f]) => f === filter)![1])}</span>}
+        {culling && <div className="app-rating" role="group" aria-label={t('Rating||pick, reject and stars')}>
+          <IconButton icon="pick" label={r.flag === 1 ? t('Picked') : t('Pick')} shortcut="P" active={r.flag === 1} className="app-rate-pick" onClick={() => toggleFlag(1)} />
+          <IconButton icon="reject" label={r.flag === 2 ? t('Rejected') : t('Reject')} shortcut="X" active={r.flag === 2} className="app-rate-reject" onClick={() => toggleFlag(2)} />
           <span className="app-stars">
             {[1, 2, 3, 4, 5].map((n) => (
-              <button key={n} type="button" className={'app-star' + (n <= r.stars ? ' is-on' : '')} aria-label={`${n} star${n > 1 ? 's' : ''}`} title={`${n} star${n > 1 ? 's' : ''} (Ctrl+${n})`}
+              <button key={n} type="button" className={'app-star' + (n <= r.stars ? ' is-on' : '')} aria-label={tn(n, '{n} star', '{n} stars')} title={`${tn(n, '{n} star', '{n} stars')} (${keyName('Ctrl')}+${n})`}
                 onClick={() => setStars(n)}><Icon name={n <= r.stars ? 'star-filled' : 'star'} /></button>
             ))}
           </span>
         </div>}
         {culling && <ToolbarDivider />}
-        <IconButton icon="rotate-left" label="Rotate left" shortcut="Shift+R" onClick={() => rotate(-1)} disabled={!showing || !!compare} />
-        <IconButton icon="rotate-right" label="Rotate right" shortcut="R" onClick={() => rotate(1)} disabled={!showing || !!compare} />
-        <IconButton icon="crop" label="Crop" shortcut="C" active={cropMode} onClick={() => (cropMode ? applyCrop() : startCrop())} disabled={!editable || !showing || !!compare} />
-        <IconButton icon="markup" label="Markup" shortcut="M" active={!!markTool} onClick={() => (markTool ? setMarkTool(null) : startMarkup())} disabled={!editable || !showing || !!compare} />
-        <IconButton icon="adjust" label="Edit" shortcut="E" active={panel === 'edit'} onClick={() => setPanel((p) => (p === 'edit' ? null : 'edit'))} disabled={!showing || !!compare} />
+        <IconButton icon="rotate-left" label={t('Rotate left')} shortcut="Shift+R" onClick={() => rotate(-1)} disabled={!showing || !!compare} />
+        <IconButton icon="rotate-right" label={t('Rotate right')} shortcut="R" onClick={() => rotate(1)} disabled={!showing || !!compare} />
+        <IconButton icon="crop" label={t('Crop')} shortcut="C" active={cropMode} onClick={() => (cropMode ? applyCrop() : startCrop())} disabled={!editable || !showing || !!compare} />
+        <IconButton icon="markup" label={t('Markup')} shortcut="M" active={!!markTool} onClick={() => (markTool ? setMarkTool(null) : startMarkup())} disabled={!editable || !showing || !!compare} />
+        <IconButton icon="adjust" label={t('Edit')} shortcut="E" active={panel === 'edit'} onClick={() => setPanel((p) => (p === 'edit' ? null : 'edit'))} disabled={!showing || !!compare} />
         <ToolbarDivider />
         <ZoomControl zoom={scale} mode={zoomMode} onZoomIn={() => zoomBy(ZOOM_STEP)} onZoomOut={() => zoomBy(1 / ZOOM_STEP)} onFit={() => setZoom(null)} onActual={() => setZoom(1)} />
         <ToolbarDivider />
-        <IconButton icon="compare" label="Compare side by side" shortcut="S" active={!!compare} onClick={() => (compare ? setCompare(null) : startCompare())} disabled={files.length < 2} />
-        <IconButton icon="filter" label="Sort and filter" active={filter !== 'all'} onClick={(e) => {
+        <IconButton icon="compare" label={t('Compare side by side')} shortcut="S" active={!!compare} onClick={() => (compare ? setCompare(null) : startCompare())} disabled={files.length < 2} />
+        <IconButton icon="filter" label={t('Sort and filter')} active={filter !== 'all'} onClick={(e) => {
           const rc = (e.currentTarget as HTMLElement).getBoundingClientRect();
           setMenu({ x: Math.max(8, Math.min(rc.left, window.innerWidth - 300)), y: rc.bottom + 8, items: viewItems() });
         }} />
-        <IconButton icon="info" label="Info" shortcut="I" active={panel === 'info'} onClick={() => setPanel((p) => (p === 'info' ? null : 'info'))} />
-        <IconButton icon="trash" label="Delete" shortcut="Delete" onClick={askDelete} />
-        <IconButton icon="fullscreen" label={fullscreen ? 'Exit fullscreen' : 'Fullscreen'} shortcut="F11" onClick={() => toggleFullscreen()} />
-        <IconButton icon="more" label="More" onClick={(e) => {
+        <IconButton icon="info" label={t('Info')} shortcut="I" active={panel === 'info'} onClick={() => setPanel((p) => (p === 'info' ? null : 'info'))} />
+        <IconButton icon="trash" label={t('Delete')} shortcut="Delete" onClick={askDelete} />
+        <IconButton icon="fullscreen" label={fullscreen ? t('Exit fullscreen') : t('Fullscreen')} shortcut="F11" onClick={() => toggleFullscreen()} />
+        <IconButton icon="more" label={t('More')} onClick={(e) => {
           const rc = (e.currentTarget as HTMLElement).getBoundingClientRect();
           setMenu({ x: Math.max(8, rc.right - 260), y: rc.bottom + 8, items: moreItems() });
         }} />
@@ -1411,48 +1428,48 @@ export default function App() {
   );
 
   const editPanel = panel === 'edit' && current && !compare && (
-    <Panel title="Edit" onClose={() => setPanel(null)} footer={editable ? (
+    <Panel title={t('Edit')} onClose={() => setPanel(null)} footer={editable ? (
       <>
-        <Button variant="ghost" icon="undo" disabled={!dirty && !cropMode} onClick={resetEdits}>Revert</Button>
+        <Button variant="ghost" icon="undo" disabled={!dirty && !cropMode} onClick={resetEdits}>{t('Revert')}</Button>
         <span className="gz-spacer" />
-        <Button onClick={saveAs} disabled={saving}>Save as…</Button>
-        <Button variant="primary" pending={dirty} disabled={!edited || saving} onClick={save}>{saving ? 'Saving…' : 'Save'}</Button>
+        <Button onClick={saveAs} disabled={saving}>{t('Save as…')}</Button>
+        <Button variant="primary" pending={dirty} disabled={!edited || saving} onClick={save}>{saving ? t('Saving…') : t('Save')}</Button>
       </>
     ) : undefined}>
       {!editable ? (
-        <p className="gz-caption">{ext(path).toUpperCase()} files can be viewed but not edited. Rotation still works on screen.</p>
+        <p className="gz-caption">{t('{type} files can be viewed but not edited. Rotation still works on screen.', { type: ext(path).toUpperCase() })}</p>
       ) : (
         <>
-          <PanelSection title="Rotate and flip">
+          <PanelSection title={t('Rotate and flip')}>
             <div className="gz-section-row">
-              <IconButton icon="rotate-left" label="Rotate left" shortcut="Shift+R" onClick={() => rotate(-1)} disabled={!showing} />
-              <IconButton icon="rotate-right" label="Rotate right" shortcut="R" onClick={() => rotate(1)} disabled={!showing} />
-              <IconButton icon="flip-horizontal" label="Flip horizontal" shortcut="H" active={edits.flipH} onClick={() => flip('h')} />
-              <IconButton icon="flip-vertical" label="Flip vertical" shortcut="V" active={edits.flipV} onClick={() => flip('v')} />
+              <IconButton icon="rotate-left" label={t('Rotate left')} shortcut="Shift+R" onClick={() => rotate(-1)} disabled={!showing} />
+              <IconButton icon="rotate-right" label={t('Rotate right')} shortcut="R" onClick={() => rotate(1)} disabled={!showing} />
+              <IconButton icon="flip-horizontal" label={t('Flip horizontal')} shortcut="H" active={edits.flipH} onClick={() => flip('h')} />
+              <IconButton icon="flip-vertical" label={t('Flip vertical')} shortcut="V" active={edits.flipV} onClick={() => flip('v')} />
             </div>
-            <p className="gz-caption">{dirty || !canRotateOnDisk(path) || !prefs.autoSaveRotation ? 'Rotation joins your other edits until you save.' : 'Rotation is saved straight away.'}</p>
+            <p className="gz-caption">{dirty || !canRotateOnDisk(path) || !prefs.autoSaveRotation ? t('Rotation joins your other edits until you save.') : t('Rotation is saved straight away.')}</p>
           </PanelSection>
-          <PanelSection title="Crop" action={cropMode ? <Button variant="ghost" onClick={applyCrop}>Done <Kbd keys="Enter" /></Button>
-            : <Button variant="ghost" icon="crop" onClick={startCrop}>{edits.crop ? 'Adjust crop' : 'Crop'}</Button>}>
+          <PanelSection title={t('Crop')} action={cropMode ? <Button variant="ghost" onClick={applyCrop}>{t('Done')} <Kbd keys="Enter" /></Button>
+            : <Button variant="ghost" icon="crop" onClick={startCrop}>{edits.crop ? t('Adjust crop') : t('Crop')}</Button>}>
             {cropMode && (
-              <SegmentedControl<Ratio> label="Crop ratio" fullWidth value={cropRatio} onChange={setRatio} options={[
-                { value: 'free', label: 'Free' }, { value: 'original', label: 'Orig.' }, { value: '1:1', label: '1:1' },
+              <SegmentedControl<Ratio> label={t('Crop ratio')} fullWidth value={cropRatio} onChange={setRatio} options={[
+                { value: 'free', label: t('Free||crop to any shape') }, { value: 'original', label: t('Orig.||short for Original: crop to the shape the picture has. At most 7 letters') }, { value: '1:1', label: '1:1' },
                 { value: '4:3', label: '4:3' }, { value: '16:9', label: '16:9' }]} />
             )}
           </PanelSection>
-          <PanelSection title="Markup" action={<Button variant="ghost" icon="markup" onClick={() => (markTool ? setMarkTool(null) : startMarkup())}>{markTool ? 'Done' : 'Draw'}</Button>}>
-            <p className="gz-caption">{edits.marks.length ? `${edits.marks.length} mark${edits.marks.length === 1 ? '' : 's'}. ` : ''}Pen, highlighter, arrows, shapes, text and blur. Press M.</p>
+          <PanelSection title={t('Markup')} action={<Button variant="ghost" icon="markup" onClick={() => (markTool ? setMarkTool(null) : startMarkup())}>{markTool ? t('Done') : t('Draw')}</Button>}>
+            <p className="gz-caption">{edits.marks.length ? sentences(tn(edits.marks.length, '{n} mark.', '{n} marks.||drawn on the picture'), t('Pen, highlighter, arrows, shapes, text and blur. Press M.')) : t('Pen, highlighter, arrows, shapes, text and blur. Press M.')}</p>
           </PanelSection>
-          <PanelSection title="Adjust">
-            <Slider label="Brightness" icon="brightness" value={edits.adj.b} onChange={setAdj('b')} />
-            <Slider label="Contrast" icon="contrast" value={edits.adj.c} onChange={setAdj('c')} />
-            <Slider label="Saturation" icon="saturation" value={edits.adj.s} onChange={setAdj('s')} />
-            <Slider label="Warmth" icon="temperature" value={edits.adj.w} onChange={setAdj('w')} />
-            <p className="gz-caption">Double-click a slider to reset it. ↑ ↓ adjust the focused slider.</p>
+          <PanelSection title={t('Adjust')}>
+            <Slider label={t('Brightness')} icon="brightness" value={edits.adj.b} onChange={setAdj('b')} />
+            <Slider label={t('Contrast')} icon="contrast" value={edits.adj.c} onChange={setAdj('c')} />
+            <Slider label={t('Saturation')} icon="saturation" value={edits.adj.s} onChange={setAdj('s')} />
+            <Slider label={t('Warmth')} icon="temperature" value={edits.adj.w} onChange={setAdj('w')} />
+            <p className="gz-caption">{t('Double-click a slider to reset it. ↑ ↓ adjust the focused slider.')}</p>
           </PanelSection>
-          <PanelSection title="Share">
-            <Button icon="export" onClick={startExport} disabled={!showing}>Export a copy… <Kbd keys="Ctrl+E" /></Button>
-            <p className="gz-caption">Another format, a smaller size, without the location.</p>
+          <PanelSection title={t('Share')}>
+            <Button icon="export" onClick={startExport} disabled={!showing}>{t('Export a copy…')} <Kbd keys="Ctrl+E" /></Button>
+            <p className="gz-caption">{t('Another format, a smaller size, without the location.')}</p>
           </PanelSection>
         </>
       )}
@@ -1461,26 +1478,26 @@ export default function App() {
 
   const shown = original.current;
   const infoPanel = panel === 'info' && current && (
-    <Panel title="Info" onClose={() => setPanel(null)}>
-      <PanelSection title="File">
+    <Panel title={t('Info')} onClose={() => setPanel(null)}>
+      <PanelSection title={t('File')}>
         <MetaList rows={([
-          ['Name', current.name],
-          ['Dimensions', shown ? `${shown.w} × ${shown.h}` : '…'],
-          ['Size', formatBytes(info?.size ?? current.size)],
-          ['Type', ext(current.path).toUpperCase()],
-          ['Modified', formatDate(info?.modified ?? current.modified)],
-          ['Rating', [r.flag === 1 ? 'Pick' : r.flag === 2 ? 'Reject' : '', r.stars ? '★'.repeat(r.stars) : ''].filter(Boolean).join(' · ')],
-          ['Folder', folder],
+          [t('Name||of a file'), current.name],
+          [t('Dimensions||of a picture, in pixels'), shown ? `${shown.w} × ${shown.h}` : '…'],
+          [t('Size||of a file'), formatBytes(info?.size ?? current.size)],
+          [t('Type||kind of file'), ext(current.path).toUpperCase()],
+          [t('Modified||when the file was last changed'), formatDate(info?.modified ?? current.modified)],
+          [t('Rating||pick, reject and stars'), [r.flag === 1 ? t('Pick||the mark an image has') : r.flag === 2 ? t('Reject||the mark an image has') : '', r.stars ? '★'.repeat(r.stars) : ''].filter(Boolean).join(' · ')],
+          [t('Folder'), folder],
         ] as Array<[string, string]>).filter(([, v]) => v)} />
       </PanelSection>
       {info && info.exif.length > 0 && (
-        <PanelSection title="Camera"><MetaList rows={info.exif} /></PanelSection>
+        <PanelSection title={t('Camera')}><MetaList rows={info.exif.map(([k, v]) => [t(EXIF[k] ?? k), k === 'Taken' ? taken(v) : v])} /></PanelSection>
       )}
       {shown && showing && (
-        <PanelSection title="Histogram"><Histogram img={shown.el} /></PanelSection>
+        <PanelSection title={t('Histogram')}><Histogram img={shown.el} /></PanelSection>
       )}
-      <PanelSection title="Colour">
-        <Button icon="eyedropper" onClick={() => setPicker((v) => !v)} disabled={!showing}>{picker ? 'Stop picking' : 'Pick a colour'} <Kbd keys="K" /></Button>
+      <PanelSection title={t('Colour')}>
+        <Button icon="eyedropper" onClick={() => setPicker((v) => !v)} disabled={!showing}>{picker ? t('Stop picking') : t('Pick a colour')} <Kbd keys="K" /></Button>
       </PanelSection>
     </Panel>
   );
@@ -1499,7 +1516,9 @@ export default function App() {
     );
   };
 
-  const hint = picker ? 'Colour picker · click to copy · Esc to stop' : slideshow ? (slideshow.paused ? 'Paused · Space to resume' : 'Slideshow · Esc to stop') : null;
+  const hint = picker ? t('Colour picker · click to copy · Esc to stop') : slideshow ? (slideshow.paused ? t('Paused · Space to resume') : t('Slideshow · Esc to stop')) : null;
+
+  const speak = (l: string) => { setLanguage(l); redraw((n) => n + 1); };
 
   return (
     <div className="gz-window app" onMouseMove={fullscreen ? wake : undefined} onClick={() => menu && setMenu(null)}>
@@ -1507,15 +1526,15 @@ export default function App() {
         <div className="app-stage-col">
           {loading ? (
             <div className="gz-stage">
-              {opening && <p className="app-opening" role="status">Opening {baseName(opening)}…<span>{opening}</span></p>}
+              {opening && <p className="app-opening" role="status">{t('Opening {name}…', { name: baseName(opening) })}<span>{opening}</span></p>}
             </div>
           ) : !current ? (
             <div className="app-empty-wrap">
               <EmptyState onOpen={pickFile} over={dragOver} recent={recent} onOpenRecent={openPath} />
               <div className="app-empty-foot">
-                <Button variant="ghost" icon="paste" onClick={paste}>Paste image</Button>
-                <Button variant="ghost" icon="settings" onClick={() => setDialog({ kind: 'settings' })}>Settings</Button>
-                <Button variant="ghost" icon="download" onClick={() => setDialog({ kind: 'updates' })}>Check for updates</Button>
+                <Button variant="ghost" icon="paste" onClick={paste}>{t('Paste image')}</Button>
+                <Button variant="ghost" icon="settings" onClick={() => setDialog({ kind: 'settings' })}>{t('Settings')}</Button>
+                <Button variant="ghost" icon="download" onClick={() => setDialog({ kind: 'updates' })}>{t('Check for updates')}</Button>
               </div>
             </div>
           ) : compare && pinned ? (
@@ -1558,7 +1577,7 @@ export default function App() {
 
       {toast && (
         <div className="app-toast" key={toast.id} onMouseEnter={() => clearTimeout(toastTimer.current)} onMouseLeave={() => armToast(2000)}>
-          <Toast tone={toast.tone} icon={toast.icon} actionLabel={toast.undo ? 'Undo' : toast.action?.label}
+          <Toast tone={toast.tone} icon={toast.icon} actionLabel={toast.undo ? t('Undo') : toast.action?.label}
             onAction={() => { if (toast.undo) toast.undo(); else toast.action?.run(); setToast(null); }} onClose={() => setToast(null)}>{toast.text}</Toast>
         </div>
       )}
@@ -1568,71 +1587,71 @@ export default function App() {
       {tellDamaged && <DamagedDialog files={damaged} onRead={toldDamaged} onError={(e) => say(errText(e), 'danger')} />}
 
       {dialog?.kind === 'unsaved' && dialog.path === current?.path && (
-        <Dialog title={`Save changes to ${baseName(dialog.path)}?`} onCancel={() => setDialog(null)} actions={<>
-          <Button variant="ghost" onClick={() => setDialog(null)}>Cancel</Button>
+        <Dialog title={t('Save changes to {name}?', { name: baseName(dialog.path) })} onCancel={() => setDialog(null)} actions={<>
+          <Button variant="ghost" onClick={() => setDialog(null)}>{t('Cancel')}</Button>
           <span className="gz-spacer" />
-          <Button onClick={() => { const t = dialog.then; setDialog(null); resetEdits(); t(); }}>Discard</Button>
+          <Button onClick={() => { const t = dialog.then; setDialog(null); resetEdits(); t(); }}>{t('Discard')}</Button>
           <Button variant="primary" autoFocus onClick={async () => {
             const t = dialog.then; setDialog(null);
             const ok = current && (!saveableExt(ext(current.path)) || isPasted(current.path)) ? await saveAs() : await doSave(undefined, t);
             if (ok) t();
-          }}>Save</Button>
-        </>}>Your edits will be lost if you don't save them.</Dialog>
+          }}>{t('Save')}</Button>
+        </>}>{t("Your edits will be lost if you don't save them.")}</Dialog>
       )}
       {dialog?.kind === 'lossy' && dialog.path === current?.path && (
-        <Dialog title={`Save over ${baseName(dialog.path)}?`} onCancel={() => setDialog(null)} actions={<>
-          <Button variant="ghost" onClick={() => setDialog(null)}>Cancel</Button>
+        <Dialog title={t('Save over {name}?', { name: baseName(dialog.path) })} onCancel={() => setDialog(null)} actions={<>
+          <Button variant="ghost" onClick={() => setDialog(null)}>{t('Cancel')}</Button>
           <span className="gz-spacer" />
           <Button onClick={async () => {
             const { path, then } = dialog; setDialog(null);
             agreed.current.add(path);
             if (await doSave()) then?.();
-          }}>Save over it</Button>
+          }}>{t('Save over it')}</Button>
           <Button variant="primary" autoFocus onClick={async () => {
             const { then } = dialog; setDialog(null);
             if (await saveAs()) then?.();
-          }}>Save a copy…</Button>
-        </>}>{`This would lose ${listed(dialog.lost.map((l) => LOSSES[l]))}. A copy leaves the original as it is.`}</Dialog>
+          }}>{t('Save a copy…')}</Button>
+        </>}>{t('This would lose {things}. A copy leaves the original as it is.', { things: listed(dialog.lost.map((l) => t(LOSSES[l]))) })}</Dialog>
       )}
       {dialog?.kind === 'delete' && (
-        <Dialog title={`Delete ${baseName(dialog.path)} permanently?`} onCancel={() => setDialog(null)} actions={<>
+        <Dialog title={t('Delete {name} permanently?', { name: baseName(dialog.path) })} onCancel={() => setDialog(null)} actions={<>
           {/* Away from "Move to Recycle Bin", whose place this question can take: another click there only cancels. */}
-          <Button variant="danger" icon="trash" onClick={() => { const p = dialog.path; setDialog(null); delPermanently(p); }}>Delete permanently</Button>
+          <Button variant="danger" icon="trash" onClick={() => { const p = dialog.path; setDialog(null); delPermanently(p); }}>{t('Delete permanently')}</Button>
           <span className="gz-spacer" />
-          <Button variant="ghost" autoFocus onClick={() => setDialog(null)}>Cancel</Button>
-        </>}>{dialog.noBin ? "This drive has no Recycle Bin, so this can't be undone." : "It won't go to the Recycle Bin, and this can't be undone."}</Dialog>
+          <Button variant="ghost" autoFocus onClick={() => setDialog(null)}>{t('Cancel')}</Button>
+        </>}>{dialog.noBin ? t("This drive has no Recycle Bin, so this can't be undone.") : t("It won't go to the Recycle Bin, and this can't be undone.")}</Dialog>
       )}
       {dialog?.kind === 'rejects' && (
-        <Dialog title={`Move ${dialog.paths.length} rejected image${dialog.paths.length === 1 ? '' : 's'} to the Recycle Bin?`} onCancel={() => setDialog(null)} actions={<>
+        <Dialog title={tn(dialog.paths.length, 'Move {n} rejected image to the Recycle Bin?', 'Move {n} rejected images to the Recycle Bin?')} onCancel={() => setDialog(null)} actions={<>
           <span className="gz-spacer" />
-          <Button variant="ghost" onClick={() => setDialog(null)}>Cancel</Button>
-          <Button variant="primary" icon="trash" autoFocus onClick={() => { const ps = dialog.paths; setDialog(null); deleteRejects(ps); }}>Move to Recycle Bin</Button>
-        </>}>You can restore them from the Recycle Bin, or press Ctrl+Z right after.</Dialog>
+          <Button variant="ghost" onClick={() => setDialog(null)}>{t('Cancel')}</Button>
+          <Button variant="primary" icon="trash" autoFocus onClick={() => { const ps = dialog.paths; setDialog(null); deleteRejects(ps); }}>{t('Move to Recycle Bin')}</Button>
+        </>}>{t('You can restore them from the Recycle Bin, or press Ctrl+Z right after.')}</Dialog>
       )}
       {dialog?.kind === 'export' && original.current && current && (
         <ExportDialog src={original.current.el} edits={savedEdits()} path={current.path}
           defaultDir={isPasted(current.path) && paths.pictures ? paths.pictures : dirName(current.path)}
           prefs={prefs} onPrefs={setPrefs} onExport={exportCopy} onClose={() => setDialog(null)} />
       )}
-      {dialog?.kind === 'updates' && <UpdatesDialog onClose={() => setDialog(null)} beforeInstall={(then) => guard(() => { flushRotation.current().then(() => marksSaved("So Gazou wasn't updated. Try it again in a moment.")).then((ok) => { if (ok) then(); else setDialog((d) => (d?.kind === 'updates' ? null : d)); }); })} />}
+      {dialog?.kind === 'updates' && <UpdatesDialog onClose={() => setDialog(null)} beforeInstall={(then) => guard(() => { flushRotation.current().then(() => marksSaved(t("So Gazou wasn't updated. Try it again in a moment."))).then((ok) => { if (ok) then(); else setDialog((d) => (d?.kind === 'updates' ? null : d)); }); })} />}
       {dialog?.kind === 'settings' && (
-        <SettingsDialog onClose={() => setDialog(null)} theme={theme} onTheme={setTheme} film={film} onFilm={setFilm}
+        <SettingsDialog onClose={() => setDialog(null)} onLanguage={speak} theme={theme} onTheme={setTheme} film={film} onFilm={setFilm}
           prefs={prefs} onPrefs={setPrefs} onCheckUpdates={() => setDialog({ kind: 'updates' })} onProblems={() => setDialog({ kind: 'problems' })} />
       )}
       {dialog?.kind === 'problems' && <ProblemsDialog onClose={() => setDialog(null)} />}
       {dialog?.kind === 'trash' && (
-        <Dialog title={`Move ${baseName(dialog.path)} to the Recycle Bin?`} onCancel={() => setDialog(null)} actions={<>
+        <Dialog title={t('Move {name} to the Recycle Bin?', { name: baseName(dialog.path) })} onCancel={() => setDialog(null)} actions={<>
           <span className="gz-spacer" />
-          <Button variant="ghost" onClick={() => setDialog(null)}>Cancel</Button>
-          <Button variant="primary" icon="trash" autoFocus onClick={() => { const p = dialog.path; setDialog(null); del(p); }}>Move to Recycle Bin</Button>
-        </>}>You can restore it from the Recycle Bin, or press Ctrl+Z right after.</Dialog>
+          <Button variant="ghost" onClick={() => setDialog(null)}>{t('Cancel')}</Button>
+          <Button variant="primary" icon="trash" autoFocus onClick={() => { const p = dialog.path; setDialog(null); del(p); }}>{t('Move to Recycle Bin')}</Button>
+        </>}>{t('You can restore it from the Recycle Bin, or press Ctrl+Z right after.')}</Dialog>
       )}
       {dialog?.kind === 'shortcuts' && (
-        <Dialog title="Keyboard shortcuts" onCancel={() => setDialog(null)} actions={<><span className="gz-spacer" /><Button variant="primary" autoFocus onClick={() => setDialog(null)}>Done</Button></>}>
+        <Dialog title={t('Keyboard shortcuts')} onCancel={() => setDialog(null)} actions={<><span className="gz-spacer" /><Button variant="primary" autoFocus onClick={() => setDialog(null)}>{t('Done')}</Button></>}>
           <div className="app-keys">
             {SHORTCUTS.map(([a, keys]) => (
-              <div key={a} className="app-keys-row"><span>{a}</span><span className="app-keys-k">
-                {keys.split(' / ').map((g, i) => <span key={i}>{i > 0 && <span className="app-keys-or">/</span>}{g.split(', ').map((kk, j) => <span key={j}>{j > 0 && ' '}{/^[a-z…]/.test(kk) || kk.includes(' ') ? <span className="app-keys-or">{kk}</span> : <Kbd keys={kk} />}</span>)}</span>)}
+              <div key={a} className="app-keys-row"><span>{t(a)}</span><span className="app-keys-k">
+                {keys.split(' / ').map((g, i) => <span key={i}>{i > 0 && <span className="app-keys-or">/</span>}{g.split(', ').map((kk, j) => <span key={j}>{j > 0 && ' '}{/^[a-z…]/.test(kk) || kk.includes(' ') ? <span className="app-keys-or">{t(KEY_WORDS[kk] ?? kk)}</span> : <Kbd keys={kk} />}</span>)}</span>)}
               </span></div>
             ))}
           </div>

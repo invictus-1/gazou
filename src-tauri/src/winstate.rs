@@ -76,13 +76,16 @@ pub fn save<R: Runtime>(app: &AppHandle<R>) {
 /// Beside it first, and onto the disk: Windows may end Gazou in the middle, or the power may go.
 fn keep(path: &std::path::Path, state: &WindowState) -> std::io::Result<()> {
     if state.unread { return Ok(()); }
-    let json = serde_json::to_vec_pretty(state)?;
+    write(path, &serde_json::to_vec_pretty(state)?)
+}
+
+pub fn write(path: &std::path::Path, json: &[u8]) -> std::io::Result<()> {
     if std::fs::read(path).is_ok_and(|was| was == json) { return Ok(()); }
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
     let new = path.with_extension(format!("{}.new", std::process::id()));
-    let put = || { let mut f = std::fs::File::create(&new)?; f.write_all(&json)?; f.sync_all() };
+    let put = || { let mut f = std::fs::File::create(&new)?; f.write_all(json)?; f.sync_all() };
     put().and_then(|()| std::fs::rename(&new, path)).inspect_err(|_| {
         let _ = std::fs::remove_file(&new);
     })

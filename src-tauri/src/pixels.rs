@@ -70,7 +70,7 @@ fn png_in_icon(b: &[u8]) -> Option<&[u8]> {
 
 /// Decodes `bytes`, using at most `most` bytes of memory for the pixels.
 pub fn decode(bytes: &[u8], most: u64) -> Result<Picture, String> {
-    let damaged = |e: image::ImageError| format!("Can't open this file. {e}");
+    let damaged = |e: image::ImageError| crate::words::fill("Can't open this file. {e}", &[("e", &e)]);
     let bytes = png_in_icon(bytes).unwrap_or(bytes);
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     let mut limits = image::Limits::default();
@@ -78,7 +78,7 @@ pub fn decode(bytes: &[u8], most: u64) -> Result<Picture, String> {
     reader.limits(limits);
     let mut d = reader.into_decoder().map_err(damaged)?;
     if d.total_bytes() > most {
-        return Err("This image is too large for Gazou to open.".into());
+        return Err(crate::words::tr("This image is too large for Gazou to open.").into());
     }
     let room = Room::take(d.total_bytes());
     let turn = d.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);

@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Entry, Rating, viewUrl } from './api';
 import { MAX_ZOOM, MIN_ZOOM } from './Stage';
 import { Icon } from './ui';
+import { t } from './words';
 
 /**
  * Two images side by side, zoomed and panned together so the same spot of each is in view.
@@ -18,9 +19,9 @@ export function Compare(p: {
   const shared = { zoom, setZoom, focus, setFocus, insetTop: p.insetTop };
   return (
     <div className="app-compare">
-      <Pane entry={p.left} rating={p.leftRating} label="Kept in place" {...shared} />
-      <button type="button" className="app-compare-swap" onClick={p.onSwap} title="Swap sides"><Icon name="compare" /></button>
-      <Pane entry={p.right} rating={p.rightRating} label="← → to change" {...shared} active />
+      <Pane entry={p.left} rating={p.leftRating} label={t('Kept in place')} {...shared} />
+      <button type="button" className="app-compare-swap" onClick={p.onSwap} title={t('Swap sides')}><Icon name="compare" /></button>
+      <Pane entry={p.right} rating={p.rightRating} label={t('← → to change')} {...shared} active />
     </div>
   );
 }
@@ -51,7 +52,7 @@ function Pane(p: {
       const im = new Image();
       im.crossOrigin = 'anonymous';
       im.src = src;
-      im.decode().then(() => live && setImg({ src, w: im.naturalWidth, h: im.naturalHeight }), () => live && setError("Can't open this file."));
+      im.decode().then(() => live && setImg({ src, w: im.naturalWidth, h: im.naturalHeight }), () => live && setError(t("Can't open this file.")));
     }, (e) => live && setError(String(e)));
     return () => { live = false; };
   }, [p.entry.path, p.entry.modified]); // eslint-disable-line react-hooks/exhaustive-deps

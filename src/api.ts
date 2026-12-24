@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { language, num, t } from './words';
 
 export type Entry = { path: string; name: string; size: number; modified: number; stamp: string };
 /** `base`: where the webview can load this folder's files fastest (WebView2 folder mapping), if available. */
@@ -99,6 +100,9 @@ export const api = {
   showMain: () => invoke<boolean>('show_main'),
   /** Colours Windows' title bar (#rrggbb). */
   setTitleBar: (color: string) => invoke<void>('set_title_bar', { color }),
+  /** The language chosen in Settings ('' for the one of Windows), and the one it comes to. */
+  language: () => invoke<Language>('language'),
+  setLanguage: (choice: string) => invoke<Language>('set_language', { choice }),
   windowMode: () => invoke<WindowMode>('window_mode'),
   setWindowMode: (mode: WindowMode) => invoke<void>('set_window_mode', { mode }),
   problemLog: () => invoke<ProblemLog>('problem_log'),
@@ -120,6 +124,8 @@ export type ProblemLog = {
   report: string;
 };
 
+export type Language = { choice: string; lang: string };
+
 export type WindowMode = 'last' | 'maximized' | 'fullscreen';
 
 export type DefaultStatus = {
@@ -139,16 +145,17 @@ export type UpdateInfo = {
   asset: { name: string; url: string; size: number } | null;
 };
 
-export const errText = (e: unknown) => (typeof e === 'string' ? e : e instanceof Error ? e.message : 'Something went wrong.');
+export const errText = (e: unknown) => (typeof e === 'string' ? e : e instanceof Error ? e.message : t('Something went wrong.'));
 
 export function formatBytes(n: number) {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+  if (n < 1024) return t('{n} B||bytes', { n });
+  if (n < 1024 * 1024) return t('{n} KB||kilobytes', { n: num(Math.round(n / 1024)) });
+  return t('{n} MB||megabytes', { n: num(n / 1024 / 1024, 1) });
 }
 export function formatDate(ms: number) {
   if (!ms) return '';
   const d = new Date(ms);
+  if (language() !== 'en') return d.toLocaleString(language(), { dateStyle: 'medium', timeStyle: 'short' });
   const p = (x: number) => String(x).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }

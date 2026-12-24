@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { box, COLORS, Mark, markSize, Paint, paints, Pt, textOutline, TEXT_FONT, Tool } from './marks';
 import type { ImageRect } from './Stage';
 import { Icon, IconButton, IconName, Toolbar, ToolbarDivider } from './ui';
+import { key, t } from './words';
 
 let nextId = Date.now();
 
@@ -19,12 +20,12 @@ export function MarksLayer(p: {
   const [typing, setTyping] = useState<{ at: Pt; text: string } | null>(null);
   const drawing = useRef(false);
   const erasing = useRef(false);
-  const t = p.toScreen;
-  const k = Math.hypot(t.a, t.b); // screen pixels per image pixel
+  const m = p.toScreen;
+  const k = Math.hypot(m.a, m.b); // screen pixels per image pixel
 
   const toImage = (e: React.PointerEvent): Pt => {
     const r = ref.current!.getBoundingClientRect();
-    const q = t.inverse().transformPoint(new DOMPoint(e.clientX - r.left, e.clientY - r.top));
+    const q = m.inverse().transformPoint(new DOMPoint(e.clientX - r.left, e.clientY - r.top));
     return [Math.max(0, Math.min(p.imgW, q.x)), Math.max(0, Math.min(p.imgH, q.y))];
   };
 
@@ -90,9 +91,9 @@ export function MarksLayer(p: {
   }
 
   const all = draft ? [...p.marks, draft] : p.marks;
-  const matrix = `matrix(${t.a} ${t.b} ${t.c} ${t.d} ${t.e} ${t.f})`;
+  const matrix = `matrix(${m.a} ${m.b} ${m.c} ${m.d} ${m.e} ${m.f})`;
   const cursor = p.tool === 'text' ? 'text' : p.tool === 'erase' ? 'cell' : p.tool ? 'crosshair' : undefined;
-  const typingAt = typing && t.transformPoint(new DOMPoint(typing.at[0], typing.at[1]));
+  const typingAt = typing && m.transformPoint(new DOMPoint(typing.at[0], typing.at[1]));
   const textPx = markSize('text', p.step, p.imgW, p.imgH) * k;
 
   return (
@@ -124,7 +125,7 @@ export function MarksLayer(p: {
       </svg>
       {typing && typingAt && (
         <input className="app-marks-text" ref={(el) => { if (el && document.activeElement !== el) requestAnimationFrame(() => el.focus()); }}
-          value={typing.text} placeholder="Type, then Enter"
+          value={typing.text} placeholder={t('Type, then Enter')}
           style={{ left: typingAt.x, top: typingAt.y, fontSize: textPx, color: p.color, WebkitTextStroke: `${textPx * 0.07}px ${textOutline(p.color)}` }}
           onChange={(e) => setTyping({ ...typing, text: e.target.value })}
           onPointerDown={(e) => e.stopPropagation()}
@@ -178,14 +179,14 @@ function MarkView({ m, src, w, h }: { m: Mark; src: string; w: number; h: number
 }
 
 const TOOLS: Array<{ tool: Tool; icon: IconName; label: string }> = [
-  { tool: 'pen', icon: 'pen', label: 'Pen' },
-  { tool: 'highlight', icon: 'highlighter', label: 'Highlighter' },
-  { tool: 'arrow', icon: 'arrow', label: 'Arrow (Shift: straight)' },
-  { tool: 'rect', icon: 'square', label: 'Rectangle (Shift: square)' },
-  { tool: 'ellipse', icon: 'circle', label: 'Ellipse (Shift: circle)' },
-  { tool: 'text', icon: 'text', label: 'Text' },
-  { tool: 'blur', icon: 'blur', label: 'Blur, to hide names, faces or numbers' },
-  { tool: 'erase', icon: 'eraser', label: 'Eraser: click a mark to remove it' },
+  { tool: 'pen', icon: 'pen', label: key('Pen') },
+  { tool: 'highlight', icon: 'highlighter', label: key('Highlighter') },
+  { tool: 'arrow', icon: 'arrow', label: key('Arrow (Shift: straight)') },
+  { tool: 'rect', icon: 'square', label: key('Rectangle (Shift: square)') },
+  { tool: 'ellipse', icon: 'circle', label: key('Ellipse (Shift: circle)') },
+  { tool: 'text', icon: 'text', label: key('Text||tool that writes on the picture') },
+  { tool: 'blur', icon: 'blur', label: key('Blur, to hide names, faces or numbers') },
+  { tool: 'erase', icon: 'eraser', label: key('Eraser: click a mark to remove it') },
 ];
 
 /** The markup tools, floating along the bottom of the image. */
@@ -195,26 +196,26 @@ export function MarkupBar(p: {
 }) {
   return (
     <div className={'app-markbar' + (p.hidden ? ' app-hidden' : '')}>
-      <Toolbar label="Markup">
-        {TOOLS.map((t) => <IconButton key={t.tool} icon={t.icon} label={t.label} active={p.tool === t.tool} onClick={() => p.onTool(t.tool)} tipPlacement="top" />)}
+      <Toolbar label={t('Markup')}>
+        {TOOLS.map((it) => <IconButton key={it.tool} icon={it.icon} label={t(it.label)} active={p.tool === it.tool} onClick={() => p.onTool(it.tool)} tipPlacement="top" />)}
         <ToolbarDivider />
-        <div className="app-swatches" role="radiogroup" aria-label="Colour">
+        <div className="app-swatches" role="radiogroup" aria-label={t('Colour')}>
           {COLORS.map((c) => (
             <button key={c} type="button" role="radio" aria-checked={p.color === c} aria-label={c} className="app-swatch" style={{ background: c }} onClick={() => p.onColor(c)} />
           ))}
         </div>
         <ToolbarDivider />
-        <div className="app-sizes" role="radiogroup" aria-label="Size">
+        <div className="app-sizes" role="radiogroup" aria-label={t('Size||of a pen')}>
           {([0, 1, 2] as const).map((s) => (
-            <button key={s} type="button" role="radio" aria-checked={p.step === s} aria-label={['Small', 'Medium', 'Large'][s]} className="app-size" onClick={() => p.onStep(s)}>
+            <button key={s} type="button" role="radio" aria-checked={p.step === s} aria-label={[t('Small||size of a pen'), t('Medium||size of a pen'), t('Large||size of a pen')][s]} className="app-size" onClick={() => p.onStep(s)}>
               <span style={{ width: 4 + s * 4, height: 4 + s * 4 }} />
             </button>
           ))}
         </div>
         <ToolbarDivider />
-        <IconButton icon="undo" label="Undo" shortcut="Ctrl+Z" onClick={p.onUndo} disabled={!p.canUndo} tipPlacement="top" />
-        <IconButton icon="trash" label="Remove all marks" onClick={p.onClear} disabled={!p.canClear} tipPlacement="top" />
-        <button type="button" className="gz-btn gz-btn-primary app-markbar-done" onClick={p.onDone}><Icon name="check" />Done</button>
+        <IconButton icon="undo" label={t('Undo')} shortcut="Ctrl+Z" onClick={p.onUndo} disabled={!p.canUndo} tipPlacement="top" />
+        <IconButton icon="trash" label={t('Remove all marks')} onClick={p.onClear} disabled={!p.canClear} tipPlacement="top" />
+        <button type="button" className="gz-btn gz-btn-primary app-markbar-done" onClick={p.onDone}><Icon name="check" />{t('Done')}</button>
       </Toolbar>
     </div>
   );

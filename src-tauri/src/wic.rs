@@ -35,13 +35,13 @@ pub fn decode(path: &Path) -> Result<Picture, String> {
         let (mut w, mut h) = (0u32, 0u32);
         converter.GetSize(&mut w, &mut h).map_err(|e| e.to_string())?;
         if w == 0 || h == 0 || (w as u64) * (h as u64) * 4 > crate::pixels::GLANCED {
-            return Err("This image is too large for Gazou to open.".into());
+            return Err(crate::words::tr("This image is too large for Gazou to open.").into());
         }
         let room = crate::pixels::Room::take((w as u64) * (h as u64) * 4);
         let stride = w * 4;
         let mut buf = vec![0u8; (stride * h) as usize];
         converter.CopyPixels(std::ptr::null(), stride, &mut buf).map_err(|e| e.message().to_string())?;
-        let img = RgbaImage::from_raw(w, h, buf).ok_or("Couldn't read the image.")?;
+        let img = RgbaImage::from_raw(w, h, buf).ok_or_else(|| crate::words::tr("Couldn't read the image."))?;
         let mut img = DynamicImage::ImageRgba8(img);
         if let Some(o) = orientation.and_then(image::metadata::Orientation::from_exif) {
             img.apply_orientation(o);

@@ -4,6 +4,7 @@ import { Keep, formatBytes, inDir } from './api';
 import { editedSize, encode, Edits } from './edit';
 import { Prefs } from './prefs';
 import { Button, Dialog, SegmentedControl, Slider } from './ui';
+import { t } from './words';
 
 type Format = Prefs['exportFormat'];
 const LONG_EDGES = [3840, 2560, 1920, 1280, 800];
@@ -58,38 +59,38 @@ export function ExportDialog(p: {
   }
 
   return (
-    <Dialog title="Export a copy" onCancel={p.onClose} actions={<>
-      <span className="app-export-estimate">{estimate == null ? 'Working out the size…' : `About ${formatBytes(estimate)}`}</span>
+    <Dialog title={t('Export a copy')} onCancel={p.onClose} actions={<>
+      <span className="app-export-estimate">{estimate == null ? t('Working out the size…') : t('About {size}', { size: formatBytes(estimate) })}</span>
       <span className="gz-spacer" />
-      <Button variant="ghost" onClick={p.onClose}>Cancel</Button>
-      <Button variant="primary" icon="export" disabled={busy} onClick={go}>{busy ? 'Exporting…' : 'Export…'}</Button>
+      <Button variant="ghost" onClick={p.onClose}>{t('Cancel')}</Button>
+      <Button variant="primary" icon="export" disabled={busy} onClick={go}>{busy ? t('Exporting…') : t('Export…')}</Button>
     </>}>
       <div className="app-export">
         <div className="app-export-row">
-          <span>Format</span>
-          <SegmentedControl<Format> label="Format" value={format} onChange={setFormat}
+          <span>{t('Format')}</span>
+          <SegmentedControl<Format> label={t('Format')} value={format} onChange={setFormat}
             options={[{ value: 'jpg', label: 'JPEG' }, { value: 'png', label: 'PNG' }, { value: 'webp', label: 'WebP' }]} />
         </div>
         {lossy && (
           <div className="app-export-row app-export-slider">
-            <Slider label="Quality" min={40} max={100} defaultValue={85} value={quality} onChange={setQuality} />
+            <Slider label={t('Quality')} min={40} max={100} defaultValue={85} value={quality} onChange={setQuality} />
           </div>
         )}
         <div className="app-export-row">
-          <span>Size</span>
-          <SegmentedControl<string> label="Size" value={String(long)} onChange={(v) => setLong(v === 'original' ? 'original' : Number(v))}
-            options={[{ value: 'original', label: 'Original' }, ...LONG_EDGES.filter((e) => e < longest).map((e) => ({ value: String(e), label: String(e) }))]} />
+          <span>{t('Size||of a picture, in pixels')}</span>
+          <SegmentedControl<string> label={t('Size||of a picture, in pixels')} value={String(long)} onChange={(v) => setLong(v === 'original' ? 'original' : Number(v))}
+            options={[{ value: 'original', label: t('Original||size') }, ...LONG_EDGES.filter((e) => e < longest).map((e) => ({ value: String(e), label: String(e) }))]} />
         </div>
-        <div className="app-export-dims">{size.w} × {size.h} pixels{k < 1 ? ` (longest side ${Math.max(size.w, size.h)})` : ''}</div>
+        <div className="app-export-dims">{k < 1 ? t('{w} × {h} pixels (longest side {long})', { ...size, long: Math.max(size.w, size.h) }) : t('{w} × {h} pixels', size)}</div>
         <div className="app-export-row">
-          <span>Photo info</span>
-          <SegmentedControl<Keep> label="Photo info" value={keep} onChange={setKeep}
-            options={[{ value: 'all', label: 'Keep all' }, { value: 'nolocation', label: 'No location' }, { value: 'none', label: 'Remove all' }]} />
+          <span>{t('Photo info')}</span>
+          <SegmentedControl<Keep> label={t('Photo info')} value={keep} onChange={setKeep}
+            options={[{ value: 'all', label: t('Keep all||what a photo says about itself') }, { value: 'nolocation', label: t('No location||only leave out where a photo was taken') }, { value: 'none', label: t('Remove all||what a photo says about itself') }]} />
         </div>
         <p className="app-export-note">
           {format === 'jpg'
-            ? keep === 'all' ? 'Camera, date taken and location stay in the copy.' : keep === 'nolocation' ? 'Camera and date taken stay; where it was taken is removed.' : 'The copy has no camera, date or location information.'
-            : 'PNG and WebP copies are saved without photo information.'}
+            ? keep === 'all' ? t('Camera, date taken and location stay in the copy.') : keep === 'nolocation' ? t('Camera and date taken stay; where it was taken is removed.') : t('The copy has no camera, date or location information.')
+            : t('PNG and WebP copies are saved without photo information.')}
         </p>
       </div>
     </Dialog>

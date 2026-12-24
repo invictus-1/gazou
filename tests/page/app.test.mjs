@@ -3,6 +3,7 @@ import test, { after, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { at, held, kept, load, start, stop, wait } from './gazou.mjs';
+import './words.mjs';
 
 let g;
 const open = async (how) => (g = await start(how));

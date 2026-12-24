@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { getVersion } from '@tauri-apps/api/app';
 import { api, errText, formatBytes, UpdateInfo } from './api';
 import { Button, Dialog, Icon } from './ui';
+import { language, t } from './words';
 
 const AUTO_KEY = 'gazou.autoUpdate';
 const LAST_KEY = 'gazou.lastUpdateCheck';
@@ -33,7 +34,7 @@ function plainNotes(md: string) {
 function released(iso: string | null) {
   if (!iso) return '';
   const d = new Date(iso);
-  return isNaN(+d) ? '' : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  return isNaN(+d) ? '' : d.toLocaleDateString(language() === 'en' ? undefined : language(), { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
 /**
@@ -92,14 +93,14 @@ export function UpdatesDialog({ onClose, beforeInstall }: { onClose: () => void;
 
   let body: React.ReactNode;
   if (phase.kind === 'checking') {
-    body = <div className="app-update-status"><span className="app-update-spin" />Checking GitHub for a newer version…</div>;
+    body = <div className="app-update-status"><span className="app-update-spin" />{t('Checking GitHub for a newer version…')}</div>;
   } else if (phase.kind === 'error') {
     body = <div className="app-update-status app-update-bad"><Icon name="alert" />{phase.text}</div>;
   } else if (info && !newer) {
     body = (
       <div className="app-update-status app-update-good">
         <Icon name="check" />
-        <div><strong>You're up to date.</strong><br />{info.latest ? `Gazou ${info.current} is the newest version.` : 'No releases have been published yet.'}</div>
+        <div><strong>{t("You're up to date.")}</strong><br />{info.latest ? t('Gazou {version} is the newest version.', { version: info.current }) : t('No releases have been published yet.')}</div>
       </div>
     );
   } else if (info) {
@@ -107,39 +108,39 @@ export function UpdatesDialog({ onClose, beforeInstall }: { onClose: () => void;
     body = (
       <>
         <div className="app-update-head">
-          <strong>Gazou {info.latest} is available</strong>
-          <span>You have {info.current}{released(info.published) ? ` · released ${released(info.published)}` : ''}</span>
+          <strong>{t('Gazou {version} is available', { version: info.latest! })}</strong>
+          <span>{released(info.published) ? t('You have {version} · released {date}||the date is the one of the newer version', { version: info.current, date: released(info.published) }) : t('You have {version}', { version: info.current })}</span>
         </div>
         {notes && <div className="app-update-notes">{notes}</div>}
-        {!info.asset && <div className="app-update-status app-update-bad"><Icon name="alert" />This release has no installer attached. Get it from GitHub instead.</div>}
+        {!info.asset && <div className="app-update-status app-update-bad"><Icon name="alert" />{t('This release has no installer attached. Get it from GitHub instead.')}</div>}
         {phase.kind === 'downloading' && (
           <div className="app-update-meter">
             <div className="app-update-track"><div className="app-update-fill" style={{ width: `${phase.total ? Math.min(100, (phase.done / phase.total) * 100) : 0}%` }} /></div>
-            <span>{formatBytes(phase.done)} of {formatBytes(phase.total)}</span>
+            <span>{t('{done} of {total}||how much is downloaded', { done: formatBytes(phase.done), total: formatBytes(phase.total) })}</span>
           </div>
         )}
-        {phase.kind === 'installing' && <div className="app-update-status"><span className="app-update-spin" />Starting the update. Gazou will close and reopen.</div>}
+        {phase.kind === 'installing' && <div className="app-update-status"><span className="app-update-spin" />{t('Starting the update. Gazou will close and reopen.')}</div>}
         {phase.kind === 'failed' && <div className="app-update-status app-update-bad"><Icon name="alert" />{phase.text}</div>}
       </>
     );
   }
 
   return (
-    <Dialog title="Updates" onCancel={() => { if (!busy) onClose(); }} actions={<>
+    <Dialog title={t('Updates')} onCancel={() => { if (!busy) onClose(); }} actions={<>
       <label className="app-update-auto">
         <input type="checkbox" checked={auto} onChange={toggleAuto} />
-        Check automatically
+        {t('Check automatically')}
       </label>
       <span className="gz-spacer" />
       {info && <Button variant="ghost" icon="external" disabled={busy} onClick={() => api.openRepoPage(info.page)}>GitHub</Button>}
       {newer && info?.asset ? (
         <Button variant="primary" icon="download" autoFocus disabled={busy} onClick={() => download(info)}>
-          {phase.kind === 'failed' ? 'Try again' : phase.kind === 'downloading' ? 'Downloading…' : `Install ${info.latest}`}
+          {phase.kind === 'failed' ? t('Try again') : phase.kind === 'downloading' ? t('Downloading…') : t('Install {version}', { version: info.latest! })}
         </Button>
       ) : phase.kind === 'error' ? (
-        <Button variant="primary" autoFocus onClick={check}>Try again</Button>
+        <Button variant="primary" autoFocus onClick={check}>{t('Try again')}</Button>
       ) : (
-        <Button variant="primary" autoFocus disabled={phase.kind === 'checking'} onClick={onClose}>Done</Button>
+        <Button variant="primary" autoFocus disabled={phase.kind === 'checking'} onClick={onClose}>{t('Done')}</Button>
       )}
     </>}>
       <div className="app-update">

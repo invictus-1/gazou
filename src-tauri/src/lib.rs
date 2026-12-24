@@ -16,6 +16,7 @@ mod defaults;
 mod dragout;
 mod folderhost;
 mod kept;
+mod language;
 mod metadata;
 mod pixels;
 mod problem_list;
@@ -29,11 +30,15 @@ mod trouble;
 mod update;
 mod wic;
 mod winstate;
+mod words;
+#[cfg(test)]
+mod words_list;
 
 use pixels::Picture;
 use problem_list::Problem;
 use problems::Detail;
 use trouble::note;
+use words::{fill, key, tr};
 
 /// Everything Gazou lists in a folder. The webview draws most of these itself; TIFF, HEIC and
 /// camera RAW are converted once (see `viewable`).
@@ -42,18 +47,18 @@ const EXTENSIONS: &[&str] = &[
     "heic", "heif", "cr2", "cr3", "nef", "arw", "dng", "orf", "rw2", "raf",
 ];
 
-const DAMAGED: &str = "Can't open this file. It may be damaged.";
+const DAMAGED: &str = key("Can't open this file. It may be damaged.");
 
 /// Runs slow work off the main thread. If a decoder crashes on a damaged file, that's an error like
 /// any other. All that looks into a picture goes through here: a crash is then noted without its place.
 async fn slow<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(|| trouble::inside(f).unwrap_or_else(|| Err(DAMAGED.into()))).await.unwrap_or_else(|_| Err(DAMAGED.into()))
+    tauri::async_runtime::spawn_blocking(|| trouble::inside(f).unwrap_or_else(|| Err(tr(DAMAGED).into()))).await.unwrap_or_else(|_| Err(tr(DAMAGED).into()))
 }
 
 /// The same for the Recycle Bin, which needs a thread nothing else has used (its COM mode differs
 /// from the decoders').
 async fn alone<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    slow(move || std::thread::spawn(|| trouble::inside(f)).join().ok().flatten().unwrap_or_else(|| Err(bin_failed(Detail::None, "The Recycle Bin didn't answer.".into())))).await
+    slow(move || std::thread::spawn(|| trouble::inside(f)).join().ok().flatten().unwrap_or_else(|| Err(bin_failed(Detail::None, tr("The Recycle Bin didn't answer.").into())))).await
 }
 
 fn bin_failed(number: Detail, why: String) -> String {
@@ -96,7 +101,7 @@ fn is_heif(ext: &str) -> bool {
 
 /// Commands that change or remove files only touch images, whatever the webview asks for.
 pub(crate) fn require_image(p: &Path) -> Result<(), String> {
-    if is_image(p) { Ok(()) } else { Err("Gazou only changes image files.".into()) }
+    if is_image(p) { Ok(()) } else { Err(tr("Gazou only changes image files.").into()) }
 }
 
 /// Formats Gazou can write (the edit page's Save and Save as).
@@ -108,7 +113,7 @@ const MAX_FILE: u64 = 1 << 30;
 fn read_image(p: &Path) -> Result<Vec<u8>, String> {
     let len = fs::metadata(p).map_err(|e| cant("open", e, p))?.len();
     if len > MAX_FILE {
-        return Err("This file is too large for Gazou to open (over 1 GB).".into());
+        return Err(tr("This file is too large for Gazou to open (over 1 GB).").into());
     }
     fs::read(p).map_err(|e| cant("open", e, p))
 }
@@ -656,7 +661,7 @@ async fn thumbnail(app: AppHandle, path: String) -> Result<String, String> {
         let meta = fs::metadata(&path).map_err(|e| e.to_string())?;
         // Scrolling along a folder shouldn't download it.
         if online_only(&meta) {
-            return Err("This file is only online.".into());
+            return Err(tr("This file is only online.").into());
         }
         if matches!(ext.as_str(), "svg" | "avif") {
             return Ok(path);
@@ -831,13 +836,15 @@ fn turned(jpeg: &[u8], o: Option<u16>) -> Result<Vec<u8>, String> {
 fn codec_error(ext: &str, e: String) -> String {
     if is_heif(ext) {
         // Often the HEIF extension is there but not HEVC, and decoding fails with some other error.
-        let why = if e == "missing" { String::new() } else { format!(" (Windows said: {e})") };
-        return format!("To show HEIC photos, Windows needs the HEIF Image Extensions and HEVC Video Extensions from the Microsoft Store.{why}");
+        return match e == "missing" {
+            true => tr("To show HEIC photos, Windows needs the HEIF Image Extensions and HEVC Video Extensions from the Microsoft Store.").into(),
+            false => fill("To show HEIC photos, Windows needs the HEIF Image Extensions and HEVC Video Extensions from the Microsoft Store. (Windows said: {e})", &[("e", &e)]),
+        };
     }
     if e != "missing" {
-        return format!("Can't open this file. {e}");
+        return fill("Can't open this file. {e}", &[("e", &e)]);
     }
-    "This RAW file has no preview Gazou can show. Windows' Raw Image Extension (Microsoft Store) can open it.".into()
+    tr("This RAW file has no preview Gazou can show. Windows' Raw Image Extension (Microsoft Store) can open it.").into()
 }
 
 /// Opens the Microsoft Store page for a codec Windows is missing.
@@ -900,7 +907,7 @@ fn write_with(path: &Path, bytes: &[u8], replace: bool, expected: Option<&str>, 
         f.sync_all()?;
         drop(f);
         if expected.is_some_and(|s| !still_original(&real, s)) {
-            return Err(std::io::Error::other("The picture changed or moved. Use Save as to keep your edits."));
+            return Err(std::io::Error::other(tr(CHANGED)));
         }
         if !real.try_exists()? {
             return if replace { Err(std::io::ErrorKind::NotFound.into()) } else { fs::rename(&tmp, &real) };
@@ -908,7 +915,7 @@ fn write_with(path: &Path, bytes: &[u8], replace: bool, expected: Option<&str>, 
         let Err(e) = swap(&real, &tmp, &old) else { return Ok(()) };
         if real.try_exists()? {
             return match expected.is_some_and(|s| !still_original(&real, s)) {
-                true => Err(std::io::Error::other("The picture changed. Use Save as.")),
+                true => Err(std::io::Error::other(tr("The picture changed. Use Save as."))),
                 false => fs::rename(&tmp, &real),
             };
         }
@@ -926,7 +933,7 @@ fn write_with(path: &Path, bytes: &[u8], replace: bool, expected: Option<&str>, 
         if lost && (old.exists() || tmp.exists()) {
             note(Problem::Save, &e);
             let left = if old.exists() { &old } else { &tmp };
-            return format!("Can't save {}. Windows stopped halfway. The picture is now called {}, in the same folder.", name_of(path), name_of(left));
+            return fill("Can't save {name}. Windows stopped halfway. The picture is now called {new}, in the same folder.", &[("name", &name_of(path)), ("new", &name_of(left))]);
         }
         let _ = fs::remove_file(&tmp);
         // Without Windows' number the file was moved or deleted meanwhile, which is no problem.
@@ -970,10 +977,11 @@ fn name_of(p: &Path) -> String {
 fn cant(what: &str, e: std::io::Error, path: &Path) -> String {
     let name = name_of(path);
     match e.kind() {
-        std::io::ErrorKind::PermissionDenied if what == "save" => format!("Can't save {name}. The file is read-only or in use."),
-        std::io::ErrorKind::PermissionDenied => format!("Can't open {name}. Windows didn't allow it, or another app is using it."),
-        std::io::ErrorKind::NotFound => format!("{name} is no longer there."),
-        _ => format!("Can't {what} {name}. {e}"),
+        std::io::ErrorKind::PermissionDenied if what == "save" => fill("Can't save {name}. The file is read-only or in use.", &[("name", &name)]),
+        std::io::ErrorKind::PermissionDenied => fill("Can't open {name}. Windows didn't allow it, or another app is using it.", &[("name", &name)]),
+        std::io::ErrorKind::NotFound => fill("{name} is no longer there.", &[("name", &name)]),
+        _ if what == "save" => fill("Can't save {name}. {e}", &[("name", &name), ("e", &e)]),
+        _ => fill("Can't open {name}. {e}", &[("name", &name), ("e", &e)]),
     }
 }
 
@@ -989,22 +997,31 @@ fn format_for(ext: &str) -> Option<ImageFormat> {
     })
 }
 
+/// "a JPEG": only English needs the little word.
+fn a_kind(kind: &str) -> String {
+    match words::lang() {
+        words::Lang::En if kind == "AVIF" => format!("an {kind}"),
+        words::Lang::En => format!("a {kind}"),
+        _ => kind.into(),
+    }
+}
+
 /// Is the file what its name says? If not, writing it by its name would lose what the name doesn't tell, the
 /// frames of a GIF called .png for example. One that can't be recognized is left to the decoder.
 fn as_named(ext: &str, bytes: &[u8]) -> Result<(), String> {
     match image::guess_format(bytes) {
         Ok(f) if Some(f) != format_for(ext) => {
             let kind = match f {
-                ImageFormat::Jpeg => "a JPEG",
-                ImageFormat::Png => "a PNG",
-                ImageFormat::Gif => "a GIF",
-                ImageFormat::WebP => "a WebP",
-                ImageFormat::Tiff => "a TIFF",
-                ImageFormat::Bmp => "a BMP",
-                ImageFormat::Avif => "an AVIF",
-                _ => "another kind of picture",
+                ImageFormat::Jpeg => "JPEG",
+                ImageFormat::Png => "PNG",
+                ImageFormat::Gif => "GIF",
+                ImageFormat::WebP => "WebP",
+                ImageFormat::Tiff => "TIFF",
+                ImageFormat::Bmp => "BMP",
+                ImageFormat::Avif => "AVIF",
+                _ => return Err(tr("This file is really another kind of picture. Use Save as.").into()),
             };
-            Err(format!("This file is really {kind}. Use Save as."))
+            Err(fill("This file is really {kind}. Use Save as.||{kind}: JPEG, PNG, WebP…", &[("kind", &a_kind(kind))]))
         }
         _ => Ok(()),
     }
@@ -1050,16 +1067,16 @@ fn turn_file(path: &str, turns: i32) -> Result<Saved, String> {
     };
     let out = match tagged {
         Some(Some(out)) => out,
-        Some(None) => return Err("This file can't be rotated without losing part of it, so it wasn't changed.".into()),
+        Some(None) => return Err(tr("This file can't be rotated without losing part of it, so it wasn't changed.").into()),
         None => {
             match ext.as_str() {
                 "png" | "bmp" | "dib" | "webp" => {}
-                "gif" => return Err("Rotating GIFs isn't supported yet.".into()),
-                _ => return Err(format!("Rotating .{ext} files isn't supported.")),
+                "gif" => return Err(tr("Rotating GIFs isn't supported yet.").into()),
+                _ => return Err(fill("Rotating .{ext} files isn't supported.", &[("ext", &ext)])),
             }
             as_named(&ext, &bytes)?;
             if pixels::holds_more(&ext, &bytes) {
-                return Err("Rotating animated images isn't supported yet.".into());
+                return Err(tr("Rotating animated images isn't supported yet.").into());
             }
             let Picture { img, icc, exif, room: _room } = pixels::decode(&bytes, pixels::OPENED).map_err(unworkable)?;
             let img = rotate_pixels(img, turns);
@@ -1131,7 +1148,7 @@ async fn would_lose(path: String, stamp: String) -> Result<Loss, String> {
     slow(move || {
         let p = Path::new(&path);
         if !still_original(p, &stamp) {
-            return Err(CHANGED.into());
+            return Err(tr(CHANGED).into());
         }
         let (ext, old) = (ext_of(p), read_image(p)?);
         may_replace(&ext, &old)?;
@@ -1140,13 +1157,13 @@ async fn would_lose(path: String, stamp: String) -> Result<Loss, String> {
     .await
 }
 
-const CHANGED: &str = "The picture changed or moved. Use Save as to keep your edits.";
+const CHANGED: &str = key("The picture changed or moved. Use Save as to keep your edits.");
 
 fn may_replace(ext: &str, old: &[u8]) -> Result<(), String> {
     as_named(ext, old)?;
     // Saving over an animation or a TIFF with pages would keep only the one picture.
     match pixels::holds_more(ext, old) {
-        true => Err("This file holds more than one picture, and saving would keep only this one. Use Save as instead.".into()),
+        true => Err(tr("This file holds more than one picture, and saving would keep only this one. Use Save as instead.").into()),
         false => Ok(()),
     }
 }
@@ -1175,19 +1192,19 @@ async fn save_image(app: AppHandle, request: Request<'_>) -> Result<Saved, Strin
 fn save_to(path: &Path, source: Option<PathBuf>, expected: &str, keep: metadata::Keep, agreed: bool, data: Vec<u8>) -> Result<Saved, String> {
     let ext = ext_of(path);
     if !SAVEABLE.contains(&ext.as_str()) {
-        return Err("Gazou can't save that file type.".into());
+        return Err(tr("Gazou can't save that file type.").into());
     }
     let replacing = source.as_deref().is_some_and(|s| same_place(s, path));
     let source = source.filter(|s| still_original(s, expected));
     if replacing && source.is_none() {
-        return Err(CHANGED.into());
+        return Err(tr(CHANGED).into());
     }
     let old = if replacing {
         let old = read_image(path)?;
         may_replace(&ext, &old)?;
         // The page has asked before this.
         if !agreed && !kept::lost(&ext, &old).is_empty() {
-            return Err("Saving over this file would lose part of what is in it. Use Save as instead.".into());
+            return Err(tr("Saving over this file would lose part of what is in it. Use Save as instead.").into());
         }
         Some(old)
     } else {
@@ -1221,7 +1238,7 @@ fn save_to(path: &Path, source: Option<PathBuf>, expected: &str, keep: metadata:
     if let (Some(old), Some((w, h)), metadata::Keep::All) = (old, made, keep) {
         bytes = kept::keep(&ext, &old, bytes, w, h);
         if size(&bytes) != made {
-            return Err(unworkable("The picture couldn't be put together, so the file wasn't changed. Use Save as instead.".into()));
+            return Err(unworkable(tr("The picture couldn't be put together, so the file wasn't changed. Use Save as instead.").into()));
         }
     }
     write_checked(path, &bytes, replacing, replacing.then_some(expected))?;
@@ -1298,11 +1315,11 @@ async fn move_to_folder(path: String, folder: String) -> Result<String, String> 
         require_image(&from)?;
         let dir = PathBuf::from(&folder);
         if !dir.is_absolute() {
-            return Err("Choose a full folder path.".into());
+            return Err(tr("Choose a full folder path.").into());
         }
         fs::create_dir_all(&dir).map_err(|e| {
             note(Problem::Move, &e);
-            format!("Couldn't make the folder {}: {e}", dir.display())
+            fill("Couldn't make the folder {folder}: {e}", &[("folder", &dir.display()), ("e", &e)])
         })?;
         let to = free_name(&dir, &from)?;
         if from.parent().map(|d| same_place(d, &dir)).unwrap_or(false) && from.file_name() == to.file_name() {
@@ -1311,7 +1328,7 @@ async fn move_to_folder(path: String, folder: String) -> Result<String, String> 
         move_new(&from, &to).map_err(|e| move_error(e, &from))?;
         // Windows can finish a cross-drive copy but leave the original in place.
         if !matches!(from.try_exists(), Ok(false)) {
-            return Err("The copy was made, but the original may still be there. Check both folders.".into());
+            return Err(tr("The copy was made, but the original may still be there. Check both folders.").into());
         }
         Ok(to.to_string_lossy().into_owned())
     })
@@ -1349,9 +1366,9 @@ fn move_error(e: std::io::Error, path: &Path) -> String {
     }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     match e.raw_os_error() {
-        Some(32) | Some(33) => format!("Can't move {name}: another app is using it."),
-        Some(5) => format!("Can't move {name}: Windows didn't allow it (read-only or protected)."),
-        _ => format!("Can't move {name}: {e}"),
+        Some(32) | Some(33) => fill("Can't move {name}: another app is using it.", &[("name", &name)]),
+        Some(5) => fill("Can't move {name}: Windows didn't allow it (read-only or protected).", &[("name", &name)]),
+        _ => fill("Can't move {name}: {e}", &[("name", &name), ("e", &e)]),
     }
 }
 
@@ -1369,7 +1386,7 @@ fn free_name(dir: &Path, from: &Path) -> Result<PathBuf, String> {
     }
     let stem = from.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ext = from.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    (2..10_000).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|p| !p.exists()).ok_or_else(|| "Too many files with that name".into())
+    (2..10_000).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|p| !p.exists()).ok_or_else(|| tr("Too many files with that name").into())
 }
 
 /// Puts the most recently deleted copy of `path` back from the Recycle Bin.
@@ -1394,14 +1411,14 @@ fn restore(path: String) -> Result<(), String> {
             .into_iter()
             .filter(|i| i.name.to_string_lossy().to_lowercase() == name && real(&i.original_parent) == folder)
             .max_by_key(|i| i.time_deleted)
-            .ok_or("Couldn't find it in the Recycle Bin.")?;
+            .ok_or_else(|| tr("Couldn't find it in the Recycle Bin."))?;
         trash::os_limited::restore_all([item]).map_err(failed)?;
         Ok(())
     }
     #[cfg(not(any(windows, all(unix, not(target_os = "macos")))))]
     {
         let _ = path;
-        Err("Undo isn't available here.".into())
+        Err(tr("Undo isn't available here.").into())
     }
 }
 
@@ -1460,7 +1477,7 @@ async fn paste_clipboard(app: AppHandle) -> Result<Option<String>, String> {
             }
         }
         let Ok(img) = cb.get_image() else { return Ok(None) };
-        let rgba = image::RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned()).ok_or("Couldn't read the copied image.")?;
+        let rgba = image::RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned()).ok_or_else(|| tr("Couldn't read the copied image."))?;
         let dir = pasted_dir(&app)?;
         clean_pasted(&dir);
         let out = dir.join(format!("Pasted {}.png", local_stamp()));
@@ -1596,7 +1613,7 @@ fn wallpaper(path: &str) -> Result<(), String> {
         if ok == 0 {
             // Without Windows' number: the kind of picture can decide which one it is.
             note(Problem::Wallpaper, Detail::None);
-            return Err("Windows didn't accept this image as a background.".into());
+            return Err(tr("Windows didn't accept this image as a background.").into());
         }
     }
     #[cfg(not(windows))]
@@ -1612,7 +1629,7 @@ fn normal_start() {
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION};
         let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-        let text = wide("Close this window and open Gazou normally, without Run as administrator. This also applies to setup and removal.");
+        let text = wide(tr("Close this window and open Gazou normally, without Run as administrator. This also applies to setup and removal."));
         unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), wide("Gazou").as_ptr(), MB_ICONINFORMATION) };
     }
 }
@@ -1621,6 +1638,7 @@ fn normal_start() {
 pub fn run() {
     // Gazou works with this user's own files. With an administrator's rights, any program of theirs could use it to
     // reach further than it may itself.
+    words::set(words::system());
     if trouble::raised() {
         normal_start();
         return;
@@ -1633,6 +1651,7 @@ pub fn run() {
         .plugin(tauri::plugin::Builder::<tauri::Wry, ()>::new("navigation-guard").on_navigation(|_, url| folderhost::allowed_navigation(url)).build())
         .setup(|app| {
             trouble::start(app.handle());
+            language::start(app.handle());
             // The window is made here rather than from the config, so the tests can ask for
             // WebView2's DevTools port: tests/e2e/run.mjs sets GAZOU_E2E_DEBUG_PORT. WebView2's own
             // WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS isn't honoured everywhere (not on GitHub's
@@ -1640,6 +1659,7 @@ pub fn run() {
             // variable for Gazou could already set WebView2's.
             let config = app.config().app.windows.iter().find(|w| w.label == "main").cloned().expect("main window config");
             let mut builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+            builder = builder.initialization_script(language::script());
             let port = std::env::var("GAZOU_E2E_DEBUG_PORT").ok().filter(|p| (1..=5).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()));
             if let Some(port) = port {
                 builder = builder.additional_browser_args(&format!(
@@ -1681,6 +1701,8 @@ pub fn run() {
             update::download_update,
             update::install_update,
             update::open_repo_page,
+            language::language,
+            language::set_language,
             launch_path,
             wants_settings,
             launch_entry,

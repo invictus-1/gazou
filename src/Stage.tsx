@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { Icon } from './ui';
+import { t } from './words';
 import { adjustParams, Adjust } from './edit';
 
 /** Breathing room around a fitted image, per side. */
@@ -80,7 +81,7 @@ export function Stage(p: Props) {
     };
     im.decode().then(done, () => {
       if (im.complete && im.naturalWidth) done();
-      else if (wanted.current === p.src) { setFailed("Can't open this file. It may be damaged."); setShown(null); p.onShown(null); api.notShown(); }
+      else if (wanted.current === p.src) { setFailed(t("Can't open this file. It may be damaged.")); setShown(null); p.onShown(null); api.notShown(); }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.src]);
@@ -253,7 +254,7 @@ export function Stage(p: Props) {
         <div className="gz-stage-error" role="status">
           <Icon name="alert" size={28} />
           <strong>{error}</strong>
-          <span>Press → to keep going.</span>
+          <span>{t('Press → to keep going.')}</span>
         </div>
       ) : shown ? (
         <img className={'app-img' + (p.transparent ? ' gz-stage-checker' : '')} src={shown.src} crossOrigin="anonymous" alt="" draggable={false} style={imgStyle} />
@@ -266,13 +267,13 @@ export function Stage(p: Props) {
         return (
           <div className="app-loupe" style={{ left: flip ? lx - 156 : lx + 24, top: below ? ly + 24 : ly - 156 }}>
             <canvas ref={loupeRef} width={132} height={132} />
-            <span className="app-loupe-hex"><span className="app-loupe-chip" style={{ background: loupeHex ?? 'transparent' }} />{loupeHex} · click to copy</span>
+            <span className="app-loupe-hex"><span className="app-loupe-chip" style={{ background: loupeHex ?? 'transparent' }} />{loupeHex} · {t('click to copy||the colour, beside its code')}</span>
           </div>
         );
       })()}
-      <button type="button" className="gz-stage-nav gz-stage-prev" aria-label="Previous image (←)" onClick={p.onPrev} disabled={p.atStart}
+      <button type="button" className="gz-stage-nav gz-stage-prev" aria-label={t('Previous image (←)')} onClick={p.onPrev} disabled={p.atStart}
         onDoubleClick={(e) => e.stopPropagation()}><Icon name="chevron-left" size={22} /></button>
-      <button type="button" className="gz-stage-nav gz-stage-next" aria-label="Next image (→)" onClick={p.onNext} disabled={p.atEnd}
+      <button type="button" className="gz-stage-nav gz-stage-next" aria-label={t('Next image (→)')} onClick={p.onNext} disabled={p.atEnd}
         onDoubleClick={(e) => e.stopPropagation()}><Icon name="chevron-right" size={22} /></button>
       {p.children}
     </div>

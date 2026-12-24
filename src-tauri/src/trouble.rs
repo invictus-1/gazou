@@ -4,6 +4,7 @@
 use crate::problem_list::Problem;
 use crate::problem_share::{self as log, Keeper};
 use crate::problems::{self, Detail};
+use crate::words::tr;
 use serde::Serialize;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, PanicHookInfo};
@@ -111,7 +112,7 @@ pub fn problem_log() -> ProblemsDto {
     // The list first: it reads the file again if that failed before, and so decides what is on.
     let list = log::list()
         .into_iter()
-        .map(|p| ProblemDto { when: p.when, version: p.version, place: p.place, what: p.what, fix: p.fix, code: p.code, detail: p.detail, spot: p.spot, times: p.times })
+        .map(|p| ProblemDto { when: p.when, version: p.version, place: tr(p.place), what: tr(p.what), fix: tr(p.fix), code: p.code, detail: p.detail, spot: p.spot, times: p.times })
         .collect();
     ProblemsDto { on: problems::is_on(), keeper, list, report: problems::report() }
 }

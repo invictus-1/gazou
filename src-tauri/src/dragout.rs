@@ -8,7 +8,7 @@ use tauri::{AppHandle, WebviewWindow};
 pub async fn drag_out(app: AppHandle, window: WebviewWindow, path: String) -> Result<bool, String> {
     crate::require_image(Path::new(&path))?;
     if !Path::new(&path).is_file() {
-        return Err("That file is no longer there.".into());
+        return Err(crate::words::tr("That file is no longer there.").into());
     }
     #[cfg(windows)]
     {

@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { api, canView, Entry, Rating } from './api';
 import { Icon } from './ui';
+import { t } from './words';
 
 // Thumbnails are made by the backend (cached on disk). Newest requests go first, so whatever
 // is on screen now loads before what was scrolled past; at most 3 decode at once.
@@ -155,7 +156,7 @@ export function Filmstrip({ files, index, onSelect, ratings, onDragOut }: {
     groups.push(<Group key={from} files={files} from={from} current={at >= 0 && at < GROUP ? at : -1} onSelect={select} ratings={ratings ?? NONE} onDragOut={onDragOut} />);
   }
   return (
-    <div ref={bar} className="gz-film" role="listbox" aria-label="Images in folder" aria-orientation="horizontal"
+    <div ref={bar} className="gz-film" role="listbox" aria-label={t('Images in folder')} aria-orientation="horizontal"
       onScroll={large ? measure : undefined}
       onWheel={(e) => { e.currentTarget.scrollLeft += e.deltaY + e.deltaX; }}>
       {spacer(start)}
