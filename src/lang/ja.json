@@ -139,7 +139,7 @@
  "Image tools": "画像ツール",
  "Images": "画像",
  "Images in folder": "フォルダー内の画像",
- "In Windows Settings, click each file type that doesn't say Gazou (.png, .gif…) and choose **Gazou**. If there's a **Set default** button at the top, that does them all at once. This page updates when you come back.": "Windows の設定で、Gazou と表示されていないファイルの種類（.png、.gif…）をそれぞれクリックし、**Gazou** を選びます。上部に **既定値に設定** ボタンがあれば、一度にすべて設定できます。戻ってくると、このページは更新されます。",
+ "In Windows Settings, click each file type that doesn't say Gazou (.png, .gif…) and choose **Gazou**. If there's a **Set default** button at the top, that does them all at once. This page updates when you come back.": "Windows の設定で、Gazou と表示されていないファイルの種類（.png、.gif…）をそれぞれクリックし、**Gazou** を選びます。上部に **既定** に設定するボタンがあれば、一度にすべて設定できます。戻ってくると、このページは更新されます。",
  "In the order the File Explorer window showing the folder uses, whatever you sorted it by there. With no window open, by name like Explorer.": "そのフォルダーを表示しているエクスプローラーのウィンドウと同じ順序です。並べ方は問いません。ウィンドウが開いていなければ、エクスプローラーと同じ名前順です。",
  "Info": "情報",
  "Install {version}": "{version} をインストール",

@@ -39,7 +39,7 @@
  "Gazou {version} is already installed. Install it again to repair it.": "Gazou {version} ya está instalado. Instálalo de nuevo para repararlo.",
  "Gazou, its shortcuts, its place in \"Open with\", its list of problems and its own copies of pictures will be removed. Your images are not touched.": "Se quitarán Gazou, sus accesos directos, su lugar en «Abrir con», su lista de problemas y sus propias copias de imágenes. Tus imágenes no se tocan.",
  "Image||the kind of file, as File Explorer shows it": "Imagen",
- "In Settings, click each file type (.jpg, .png…) and choose **Gazou**. If there's a **Set default** button at the top, that does them all at once.": "En Configuración, haz clic en cada tipo de archivo (.jpg, .png…) y elige **Gazou**. Si arriba hay un botón **Establecer como predeterminado**, los cambia todos a la vez.",
+ "In Settings, click each file type (.jpg, .png…) and choose **Gazou**. If there's a **Set default** button at the top, that does them all at once.": "En Configuración, haz clic en cada tipo de archivo (.jpg, .png…) y elige **Gazou**. Si arriba hay un botón para establecerlo como **predeterminado**, los cambia todos a la vez.",
  "Install": "Instalar",
  "Install Gazou": "Instalar Gazou",
  "Installing": "Instalando",

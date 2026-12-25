@@ -38,7 +38,7 @@
  "Gazou {version} is already installed. Install it again to repair it.": "Gazou {version} はすでにインストールされています。もう一度インストールすると修復できます。",
  "Gazou, its shortcuts, its place in \"Open with\", its list of problems and its own copies of pictures will be removed. Your images are not touched.": "Gazou、ショートカット、「プログラムから開く」の項目、問題の一覧、Gazou が作った画像のコピーを削除します。あなたの画像には触れません。",
  "Image||the kind of file, as File Explorer shows it": "画像",
- "In Settings, click each file type (.jpg, .png…) and choose **Gazou**. If there's a **Set default** button at the top, that does them all at once.": "設定で、ファイルの種類（.jpg、.png…）をそれぞれクリックし、**Gazou** を選びます。上部に **既定値に設定** ボタンがあれば、一度にすべて設定できます。",
+ "In Settings, click each file type (.jpg, .png…) and choose **Gazou**. If there's a **Set default** button at the top, that does them all at once.": "設定で、ファイルの種類（.jpg、.png…）をそれぞれクリックし、**Gazou** を選びます。上部に **既定** に設定するボタンがあれば、一度にすべて設定できます。",
  "Install": "インストール",
  "Install Gazou": "Gazou をインストール",
  "Installing": "インストール中",

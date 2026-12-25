@@ -40,7 +40,7 @@
  "Gazou {version} is already installed. Install it again to repair it.": "Gazou {version} уже установлен. Установите его снова, чтобы восстановить.",
  "Gazou, its shortcuts, its place in \"Open with\", its list of problems and its own copies of pictures will be removed. Your images are not touched.": "Будут удалены Gazou, его ярлыки, его место в меню «Открыть с помощью», список проблем и собственные копии изображений. Ваши изображения не затрагиваются.",
  "Image||the kind of file, as File Explorer shows it": "Изображение",
- "In Settings, click each file type (.jpg, .png…) and choose **Gazou**. If there's a **Set default** button at the top, that does them all at once.": "В параметрах щёлкните каждый тип файла (.jpg, .png…) и выберите **Gazou**. Если вверху есть кнопка **Установить по умолчанию**, она меняет всё сразу.",
+ "In Settings, click each file type (.jpg, .png…) and choose **Gazou**. If there's a **Set default** button at the top, that does them all at once.": "В параметрах щёлкните каждый тип файла (.jpg, .png…) и выберите **Gazou**. Если вверху есть кнопка, которая делает Gazou приложением **по умолчанию**, она меняет всё сразу.",
  "Install": "Установить",
  "Install Gazou": "Установить Gazou",
  "Installing": "Установка",
