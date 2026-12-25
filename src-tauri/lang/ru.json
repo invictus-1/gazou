@@ -28,11 +28,11 @@
  "Couldn't reach GitHub. Check your internet connection.": "Не удалось связаться с GitHub. Проверьте подключение к интернету.",
  "Couldn't read the copied image.": "Не удалось прочитать скопированное изображение.",
  "Couldn't read the image.": "Не удалось прочитать изображение.",
- "Couldn't read your picks and stars. {e}": "Не удалось прочитать отборы и звёзды. {e}",
+ "Couldn't read your picks and stars. {e}": "Не удалось прочитать отметки отбора и звёзды. {e}",
  "Couldn't save the language. {e}": "Не удалось сохранить язык. {e}",
  "Couldn't save the update: {e}": "Не удалось сохранить обновление: {e}",
- "Couldn't save your picks and stars, because their file couldn't be read. {e}": "Не удалось сохранить отборы и звёзды, потому что их файл не читается. {e}",
- "Couldn't save your picks and stars. {e}": "Не удалось сохранить отборы и звёзды. {e}",
+ "Couldn't save your picks and stars, because their file couldn't be read. {e}": "Не удалось сохранить отметки отбора и звёзды, потому что их файл не читается. {e}",
+ "Couldn't save your picks and stars. {e}": "Не удалось сохранить отметки отбора и звёзды. {e}",
  "Couldn't start the update: {e}": "Не удалось запустить обновление: {e}",
  "Deleting a picture for good": "Удаление изображения навсегда",
  "Dragging a picture out of Gazou": "Перетаскивание изображения из Gazou",
@@ -138,6 +138,6 @@
  "Windows didn't allow it.": "Windows не разрешила.",
  "Windows' clipboard didn't work.": "Буфер обмена Windows не сработал.",
  "Working with pictures": "Работа с изображениями",
- "Your picks and stars": "Отборы и звёзды",
+ "Your picks and stars": "Отметки отбора и звёзды",
  "{name} is no longer there.": "{name} больше нет на месте."
 }

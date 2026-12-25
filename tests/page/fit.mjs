@@ -39,6 +39,7 @@ try {
     menu: ['', async () => { await there('.app-img'); await ev("document.querySelector('.app-stage').lastElementChild; [...document.querySelectorAll('.app-stage, .app-stage *')].forEach(() => 0); document.querySelector('.app-img').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 900, clientY: 500 })); 1"); await there('.gz-menu'); }],
     more: ['', async () => { await there('.app-img'); await ev("[...document.querySelectorAll('.app-topbar .gz-iconbtn')].pop().click(); 1"); await there('.gz-menu'); }],
     edit: ['', async () => { await there('.app-img'); await key('e'); await there('.gz-panel'); }],
+    saving: ['', async (lang) => { await there('.app-img'); await key('e'); await there('.gz-panel-foot'); const said = lang === 'en' ? {} : JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../../src/lang', `${lang}.json`), 'utf8')); await ev(`[...document.querySelectorAll('.gz-panel-foot button')].pop().textContent = ${JSON.stringify(said['Saving…'] ?? 'Saving…')}; 1`); }],
     info: ['', async () => { await there('.app-img'); await key('i'); await there('.gz-panel'); }],
     crop: ['', async () => { await there('.app-img'); await key('c'); await wait(300); }],
     marks: ['', async () => { await there('.app-img'); await key('m'); await there('.app-markbar'); }],
@@ -74,6 +75,8 @@ try {
         if (box && !e.closest('.gz-tip') && (t.right > box.right + 1 || t.left < box.left - 1)) out.push(`sticks out of its box: ${name(e)}`);
       }
     }
+    // The buttons under a panel share one row.
+    for (const foot of document.querySelectorAll('.gz-panel-foot')) if (new Set([...foot.querySelectorAll('button')].map((b) => Math.round(b.getBoundingClientRect().top))).size > 1) out.push(`buttons on two rows: ${name(foot)}`);
     // Two texts on top of each other, in the same row of a dialog, panel or bar.
     for (const row of document.querySelectorAll('.app-dialog *, .gz-panel *, .gz-toolbar')) {
       const kids = [...row.children].filter((k) => seen(k) && getComputedStyle(k).position !== 'absolute').map((k) => [k, k.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
@@ -88,7 +91,7 @@ try {
   if (!args.includes('--setup')) for (const lang of langs) for (const [what, [ask, go]] of Object.entries(PAGES)) {
     await send('Page.navigate', { url: `http://localhost:4181/?theme=${theme}&lang=${lang}${ask}` });
     await until(`location.search.includes('lang=${lang}') && document.readyState === 'complete' && document.querySelector('#root')?.firstElementChild`);
-    try { await go(); } catch (e) { console.log(`${lang} ${what}: ${e.message}`); wrong++; continue; }
+    try { await go(lang); } catch (e) { console.log(`${lang} ${what}: ${e.message}`); wrong++; continue; }
     await ev('document.fonts.ready.then(() => 1)'); await wait(250);
     if (await ev('document.documentElement.lang') !== (lang === 'zh' ? 'zh-Hans' : lang)) { console.log(`${lang} ${what}: the page is in another language`); wrong++; }
     for (const f of [...await ev(`(${look})()`), ...await ev(`(${tips})()`)]) { console.log(`${lang} ${what}: ${f}`); wrong++; }

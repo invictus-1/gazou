@@ -20,14 +20,14 @@ function standIn() {
   const said = (text) => window.__rust[window.__gazouLang]?.[text] ?? text;
   const answers = {
     launch_path: () => (ask.has('welcome') ? null : files[0].path), wants_settings: () => ask.has('settings'), list_folder: () => ({ folder: dir, files, index: 0, base: null }),
-    app_paths: () => ({ pasted: 'C:\\Pasted', pictures: 'C:\\Pictures' }), show_main: () => false, ended_badly: () => null, thumbnail: ({ path: p }) => p, viewable: ({ path: p }) => p,
-    file_info: ({ path: p }) => ({ ...files.find((f) => f.path === p), created: 1766300000000, exif: [['Camera', 'Made-up X100'], ['Exposure', '1/250 s'], ['Aperture', 'f/2.8'], ['ISO', '200']] }),
+    app_paths: () => ({ pasted: 'C:\\Pasted', pictures: 'C:\\Pictures' }), show_main: () => false, ended_badly: () => null, 'plugin:app|version': () => '0.8.4', thumbnail: ({ path: p }) => p, viewable: ({ path: p }) => p,
+    file_info: ({ path: p }) => ({ ...files.find((f) => f.path === p), created: 1766300000000, exif: [['Camera', 'Made-up X100'], ['Exposure', '1/250 s  f/2.8  ISO 200'], ['Lens', '50 mm f/2'], ['Focal length', '50 mm']] }),
     ratings: () => ({ marks: { [names[0].toLowerCase()]: { flag: 1, stars: 4 }, [names[2].toLowerCase()]: { flag: 2, stars: 0 } }, damaged: [] }), change_rating: (r) => ({ flag: 0, stars: 0, ...r }),
     would_lose: () => ({ lost: ['video', 'info'], lossless: false }), file_id: () => '', window_mode: () => 'last', default_status: () => ({ registered: true, types: [{ label: 'JPEG', exts: ['jpg'], gazou: true }, { label: 'PNG', exts: ['png'], gazou: false }] }),
     language: () => ({ choice: '', lang: window.__gazouLang ?? 'en' }), set_language: ({ choice }) => ({ choice, lang: choice || 'en' }),
     problem_log: () => ({ on: true, keeper: 'here', report: 'Gazou, a made-up report', list: [
       ["Saving a picture", "Windows couldn't write the file. If there was one, it's as it was.", "Check that the disk isn't full, that the file isn't read-only, and that no other program has it open.", 3],
-      ["Your picks and stars", "The file with them was damaged, so Gazou began a new one. The damaged one is kept beside it.", "Ask whoever helps you with Gazou before you mark many pictures again.", 1],
+      ["Your picks and stars", "The file they're in was damaged, so Gazou began a new one. The damaged one was kept beside it.", "Ask whoever helps you with Gazou before you mark many pictures again.", 1],
     ].map(([place, what, fix, times], i) => ({ when: `2026-12-2${i} 14:0${i}`, version: '0.8.4', place: said(place), what: said(what), fix: said(fix), code: 20 + i, detail: '', spot: '', times })) }), rotate_file: ({ path: p }) => files.find((f) => f.path === p),
   };
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };

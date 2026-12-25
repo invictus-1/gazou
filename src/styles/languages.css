@@ -15,7 +15,7 @@
 .app-dialog-actions, .gz-panel-foot { flex-wrap: wrap; }
 .gz-btn { flex-shrink: 0; }
 
-:root:not(:lang(en)) { --size-panel: 304px; }
+:root:not(:lang(en)) { --size-panel: 320px; }
 :root:lang(de), :root:lang(es), :root:lang(ru) { --size-panel: 356px; }
 :root:not(:lang(en)) .app-dialog { width: 480px; }
 /* A setting's control goes below its text when both don't fit beside each other. */
@@ -27,6 +27,9 @@
 :root:not(:lang(en)) .app-dialog:has(.app-export) { width: 560px; }
 :is(:root:lang(de), :root:lang(es), :root:lang(ru)) .app-dialog:has(.app-export) { width: 600px; }
 :root:not(:lang(en)) .app-dialog:has(.app-problems) { width: 680px; }
+/* Revert, Save as and Save stay in one row under the Edit panel. */
+:root:not(:lang(en)) .gz-panel-foot .gz-btn { padding: 0 var(--space-2); }
+:root:not(:lang(en)) .gz-panel-foot .gz-btn-ghost .gz-icon { display: none; }
 :is(:root:lang(de), :root:lang(es), :root:lang(ru)) .gz-meta { grid-template-columns: 112px 1fr; }
 /* The close button of a panel is at the window's edge, so its tooltip grows to the left. */
 .gz-panel-head .gz-iconbtn .gz-tip { left: auto; right: 0; transform: none; }
