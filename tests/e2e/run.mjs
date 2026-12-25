@@ -155,8 +155,10 @@ try {
     await until(async () => (await title()).includes('06-photo'));
     const shown = await until(async () => (await imgSrc()).includes('converted') || /HEIC/.test(await toast()), 8000);
     if ((await imgSrc()).includes('converted')) {
-      await wait(400);
-      const dims = await ev("(() => { const i = [...document.querySelectorAll('.gz-stage img.app-img')].pop(); return i ? i.naturalWidth + 'x' + i.naturalHeight : ''; })()");
+      // The RAW file before it was converted too, so this waits for the picture itself.
+      const size = () => ev("(() => { const i = [...document.querySelectorAll('.gz-stage img.app-img')].pop(); return i ? i.naturalWidth + 'x' + i.naturalHeight : ''; })()");
+      await until(async () => (await size()) === '1200x1600', 8000);
+      const dims = await size();
       check('shows HEIC upright', dims === '1200x1600', dims);
     } else {
       check('explains the missing HEIC codec', !!shown, `${await toast()} | ${await ev("document.querySelector('.gz-stage-error')?.textContent ?? ''")}`);
