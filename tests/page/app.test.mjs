@@ -415,3 +415,23 @@ test('Save says which file it means, also after a save of its own', async () => 
   await g.key('s', { ctrl: true }); await wait(20);
   assert.equal(stamps()[1], `${second} n2`);
 });
+
+test('the arrow keys go through a menu, past what is off, and round again', async () => {
+  const { ContextMenu } = await load('/src/ui/index.tsx');
+  const { mount } = await load(fileURLToPath(new URL('./react.mjs', import.meta.url)).replaceAll('\\', '/'));
+  const { props } = mount(() => ContextMenu({ items: [{ header: 'Sort' }, { icon: 'sort', label: 'Name', run() {} }], onDone() {} })).tree;
+  const was = Object.getOwnPropertyDescriptor(globalThis.document, 'activeElement');
+  let at = null, asked = '';
+  Object.defineProperty(globalThis.document, 'activeElement', { configurable: true, get: () => at });
+  try {
+    const all = ['Open', 'Copy', 'Delete'].map((name) => ({ name, focus() { at = this; } }));
+    const press = (key, how = {}) => { let kept = true; props.onKeyDown({ key, ...how, currentTarget: { querySelectorAll: (s) => { asked = s; return all; } }, preventDefault() { kept = false; }, stopPropagation() {} }); return kept ? 'not used' : at.name; };
+    at = all[0];
+    assert.deepEqual(['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'Home', 'End'].map((k) => press(k)), ['Copy', 'Delete', 'Open', 'Delete', 'Open', 'Delete']);
+    assert.equal(asked, 'button:not(:disabled)');
+    at = null;
+    assert.equal(press('ArrowUp'), 'Delete');
+    assert.equal(press('ArrowDown', { shiftKey: true }), 'not used');
+    assert.equal(press('Enter'), 'not used');
+  } finally { if (was) Object.defineProperty(globalThis.document, 'activeElement', was); else delete globalThis.document.activeElement; }
+});

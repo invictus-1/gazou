@@ -255,8 +255,17 @@ export function ContextMenu({ items, style, onDone }: { items: MenuItem[]; style
   const box = useRef<HTMLDivElement>(null);
   useState(opened);
   useLayoutEffect(() => { const el = box.current; return () => { if (el?.contains(document.activeElement)) giveBack(); }; }, []);
+  // Up and down go through it, as in every menu, and start again at the other end.
+  const keys = (e: React.KeyboardEvent) => {
+    if (e.ctrlKey || e.altKey || e.shiftKey || e.metaKey || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+    const all = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)')];
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    const to = e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : e.key === 'ArrowDown' ? at + 1 : at < 0 ? all.length - 1 : at - 1;
+    e.preventDefault(); e.stopPropagation();
+    all[(to + all.length) % all.length]?.focus();
+  };
   return (
-    <div ref={box} className="gz-menu" role="menu" style={style} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={box} className="gz-menu" role="menu" style={style} onKeyDown={keys} onContextMenu={(e) => e.preventDefault()}>
       {items.map((it, i) =>
         it === '-' ? <div key={i} className="gz-menu-sep" role="separator" /> : 'header' in it ? <div key={i} className="gz-menu-head">{it.header}</div> : (
           <button key={i} type="button" role={it.checked == null ? 'menuitem' : 'menuitemradio'} aria-checked={it.checked} disabled={it.disabled}
