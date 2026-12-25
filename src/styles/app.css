@@ -51,6 +51,7 @@ body { user-select: none; -webkit-user-select: none; cursor: default; }
 .app-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center; animation: app-fade 120ms ease-out; }
 .app-dialog { width: 420px; max-width: calc(100% - 48px); max-height: calc(100% - 48px); overflow: auto; box-sizing: border-box; padding: var(--space-6);
   background: var(--surface-raised); color: var(--ink); border-radius: var(--radius-lg); box-shadow: var(--shadow-float); display: flex; flex-direction: column; gap: var(--space-4); }
+.app-dialog:focus { outline: none; }
 .app-dialog-body { color: var(--ink-muted); font-size: 13px; line-height: 18px; }
 .app-dialog-actions { display: flex; gap: var(--space-2); align-items: center; }
 .app-dialog:has(.app-keys) { width: 560px; }

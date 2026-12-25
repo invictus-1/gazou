@@ -1,5 +1,5 @@
 // Gazou UI components, ported from the design system (window.Gazou bundle) to typed React.
-import React, { useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { key, t } from '../words';
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(' ');
@@ -144,7 +144,8 @@ export function FileTitle({ name, index, total }: { name: string; index?: number
   const stem = dot > 0 ? name.slice(0, dot) : name;
   const ext = dot > 0 ? name.slice(dot) : '';
   return (
-    <span className="gz-filetitle" title={name}>
+    // Said by a screen reader when the next picture comes.
+    <span className="gz-filetitle" title={name} aria-live="polite" aria-atomic="true">
       <span className="gz-filetitle-file"><span className="gz-filetitle-name">{stem}</span>{ext && <span className="gz-filetitle-ext">{ext}</span>}</span>
       {total ? <span className="gz-counter">{index} / {total}</span> : null}
     </span>
@@ -228,14 +229,34 @@ export function MetaList({ rows }: { rows: Array<[string, React.ReactNode]> }) {
   );
 }
 
+/* ---------- The keyboard's way back ---------- */
+// What had the keyboard before a menu or a question opened. One can lead to the next (More, Settings, Problems):
+// closing the last one leads back to where the first was opened.
+let opener: HTMLElement | null = null;
+const opened = () => {
+  const f = document.activeElement as HTMLElement | null;
+  if (!f || f === document.body) opener = null; else if (!f.closest('.app-scrim, .gz-menu')) opener = f;
+};
+const giveBack = () => { if (opener?.isConnected) opener.focus({ preventScroll: true }); };
+
+/** Only the question on top can be clicked, reached with Tab or read. A message that comes later stays, so that it's said. */
+function onlyTop(scrim: HTMLElement, gone = false) {
+  const all = [...(scrim.parentElement?.children ?? [])] as HTMLElement[];
+  const top = all.filter((e) => e.classList.contains('app-scrim') && !(gone && e === scrim)).pop();
+  for (const e of all) e.inert = !!top && e !== top;
+}
+
 /* ---------- ContextMenu ---------- */
 export type MenuItem =
   | { icon: IconName; label: string; shortcut?: string; danger?: boolean; disabled?: boolean; checked?: boolean; keepOpen?: boolean; run: () => void }
   | { header: string }
   | '-';
 export function ContextMenu({ items, style, onDone }: { items: MenuItem[]; style?: React.CSSProperties; onDone: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useState(opened);
+  useLayoutEffect(() => { const el = box.current; return () => { if (el?.contains(document.activeElement)) giveBack(); }; }, []);
   return (
-    <div className="gz-menu" role="menu" style={style} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={box} className="gz-menu" role="menu" style={style} onContextMenu={(e) => e.preventDefault()}>
       {items.map((it, i) =>
         it === '-' ? <div key={i} className="gz-menu-sep" role="separator" /> : 'header' in it ? <div key={i} className="gz-menu-head">{it.header}</div> : (
           <button key={i} type="button" role={it.checked == null ? 'menuitem' : 'menuitemradio'} aria-checked={it.checked} disabled={it.disabled}
@@ -288,13 +309,22 @@ export function Dialog({ title, children, actions, onCancel }: { title: string; 
   // One question can take another's place under the mouse. The second click of a double click, or a key still held
   // down, belongs to the one before and presses nothing here.
   const own = useRef({ mouse: false, key: false });
+  const scrim = useRef<HTMLDivElement>(null), box = useRef<HTMLDivElement>(null);
+  useState(opened);
+  useLayoutEffect(() => {
+    const el = scrim.current;
+    if (!el) return;
+    onlyTop(el);
+    if (!el.contains(document.activeElement)) box.current?.focus({ preventScroll: true });
+    return () => { onlyTop(el, true); giveBack(); };
+  }, []);
   return (
-    <div className="app-scrim"
+    <div ref={scrim} className="app-scrim"
       onMouseDownCapture={(e) => { if (e.detail <= 1) own.current.mouse = true; }}
       onClickCapture={(e) => { if (e.detail > 1 && !own.current.mouse) { e.preventDefault(); e.stopPropagation(); } }}
       onKeyDownCapture={(e) => { if (!e.repeat) own.current.key = true; else if (e.key === 'Enter' && !own.current.key) e.preventDefault(); }}
       onMouseDown={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
-      <div className="app-dialog" role="dialog" aria-modal="true" aria-label={title}>
+      <div ref={box} tabIndex={-1} className="app-dialog" role="dialog" aria-modal="true" aria-label={title}>
         <div className="gz-panel-title">{title}</div>
         {children && <div className="app-dialog-body">{children}</div>}
         <div className="app-dialog-actions">{actions}</div>

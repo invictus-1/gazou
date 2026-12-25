@@ -1552,7 +1552,7 @@ export default function App() {
               {toolbar}
             </div>
           ) : (
-            <Stage src={stageSrc} error={viewError} zoom={zoom} onZoom={setZoom} turns={turnsShown} adjust={edits.adj}
+            <Stage src={stageSrc} name={current.name} error={viewError} zoom={zoom} onZoom={setZoom} turns={turnsShown} adjust={edits.adj}
               transparent={transparent} insetTop={chromeHidden ? 0 : 60} onScale={setScale} onShown={onShown}
               enlarge={prefs.enlargeSmall} wheelNavigates={prefs.wheel === 'navigate' && !markTool}
               onPrev={() => goTo(index - 1)} onNext={() => goTo(index + 1)} atStart={index === 0} atEnd={index === files.length - 1}

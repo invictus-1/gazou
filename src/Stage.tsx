@@ -14,6 +14,8 @@ export type ImageRect = { left: number; top: number; width: number; height: numb
 
 type Props = {
   src: string | null;
+  /** The picture's name, for screen readers. */
+  name: string;
   error?: string | null;
   /** null = fit to window (scaled up or down); a number = multiple of natural size. */
   zoom: number | null;
@@ -257,7 +259,7 @@ export function Stage(p: Props) {
           <span>{t('Press → to keep going.')}</span>
         </div>
       ) : shown ? (
-        <img className={'app-img' + (p.transparent ? ' gz-stage-checker' : '')} src={shown.src} crossOrigin="anonymous" alt="" draggable={false} style={imgStyle} />
+        <img className={'app-img' + (p.transparent ? ' gz-stage-checker' : '')} src={shown.src} crossOrigin="anonymous" alt={p.name} draggable={false} style={imgStyle} />
       ) : null}
       {shown && !error && p.overlay?.(rect)}
       {p.picker && loupe && loupeAt && (() => {

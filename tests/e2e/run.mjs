@@ -87,7 +87,7 @@ try {
     const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
     return r.result?.result?.value ?? r.result?.exceptionDetails?.exception?.description;
   };
-  const KEYS = { ArrowRight: [39, 'ArrowRight'], ArrowLeft: [37, 'ArrowLeft'], Escape: [27, 'Escape'], Delete: [46, 'Delete'], Home: [36, 'Home'], End: [35, 'End'], Enter: [13, 'Enter'], F5: [116, 'F5'] };
+  const KEYS = { ArrowRight: [39, 'ArrowRight'], ArrowLeft: [37, 'ArrowLeft'], Escape: [27, 'Escape'], Delete: [46, 'Delete'], Home: [36, 'Home'], End: [35, 'End'], Enter: [13, 'Enter'], F5: [116, 'F5'], Tab: [9, 'Tab'] };
   async function key(k, mods = []) {
     const modifiers = (mods.includes('shift') ? 8 : 0) | (mods.includes('ctrl') ? 2 : 0);
     const digit = /^[0-9]$/.test(k);
@@ -120,6 +120,41 @@ try {
   check('lists the folder by name when no Explorer window shows it', (await film()).startsWith('01-photo.jpg,02-photo.jpg,03-photo.jpg'), await film());
 
   if (part('view')) {
+  // The keyboard and a screen reader. The window is on a desktop without the keyboard, so the page is told that it has it.
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  const alt = () => ev("[...document.querySelectorAll('.gz-stage img.app-img')].pop()?.alt ?? ''");
+  check('the picture has its name', (await alt()) === '01-photo.jpg', await alt());
+  await key('ArrowRight'); await until(async () => (await alt()) === '02-photo.jpg');
+  const said = await ev("[...document.querySelectorAll('[aria-live=polite][aria-atomic=true]')].map((e) => e.textContent).join()");
+  check('the next picture is announced, with its place', /^02-photo\.jpg2 \/ \d+$/.test(said) && (await alt()) === '02-photo.jpg', `${said} | ${await alt()}`);
+  // Where Tab goes, once around and further: every place outside the question.
+  const outside = async (times) => {
+    const got = new Set();
+    for (let i = 0; i < times; i++) {
+      await key('Tab');
+      got.add(await ev("(() => { const f = document.activeElement; return f === document.body || f.closest('[role=dialog]') ? '' : f.getAttribute('aria-label') || f.outerHTML.slice(0, 60); })()"));
+    }
+    return [...got].filter(Boolean).join();
+  };
+  const inQuestion = () => ev("!!document.activeElement.closest('[role=dialog]')");
+  const more = "document.querySelector('.gz-toolbar [aria-label=More]')";
+  await ev(`${more}.focus(); ${more}.click(); 1`);
+  await until(() => ev("!!document.querySelector('.gz-menu')"));
+  await ev("[...document.querySelectorAll('.gz-menu-item')].find(b => b.textContent.startsWith('Settings')).click(); 1");
+  await until(() => ev("!!document.querySelector('[role=dialog]')"));
+  check('Settings open with the keyboard in them', await inQuestion(), await ev('document.activeElement.outerHTML.slice(0, 100)'));
+  const left = await outside(await ev("document.querySelectorAll('[role=dialog] :is(button, input, select, a, textarea)').length + 5"));
+  check('Tab stays in Settings', left === '', left);
+  await key('Escape'); await until(() => ev("!document.querySelector('[role=dialog]')"));
+  check('closing Settings gives the keyboard back to More', await ev(`document.activeElement === ${more} && !document.querySelector('[inert]')`), await ev('document.activeElement.outerHTML.slice(0, 100)'));
+  await ev('document.activeElement.blur(); 1');
+  await key('Delete', ['shift']); await until(() => ev("!!document.querySelector('[role=dialog]')"));
+  const cancel = await ev("document.activeElement.textContent === 'Cancel'"), away = await outside(6);
+  check('Tab stays in the question before deleting', cancel && away === '', `${cancel} ${away}`);
+  await key('Escape'); await until(() => ev("!document.querySelector('[role=dialog]')"));
+  await key('ArrowLeft'); await until(async () => (await title()).includes('01-photo'));
+  await send('Emulation.setFocusEmulationEnabled', { enabled: false });
+
   await ev("location.href = 'https://example.com/'; 1");
   await wait(1500);
   check('refuses to navigate away from Gazou', (await ev('location.host')) === 'tauri.localhost', await ev('location.href'));

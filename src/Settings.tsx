@@ -173,7 +173,7 @@ export function SettingsDialog(p: {
   const set = <K extends keyof Prefs>(k: K) => (v: Prefs[K]) => p.onPrefs({ ...p.prefs, [k]: v });
 
   return (
-    <Dialog title={t('Settings')} onCancel={p.onClose} actions={<><span className="gz-spacer" /><Button variant="primary" onClick={p.onClose}>{t('Done')}</Button></>}>
+    <Dialog title={t('Settings')} onCancel={p.onClose} actions={<><span className="gz-spacer" /><Button variant="primary" autoFocus onClick={p.onClose}>{t('Done')}</Button></>}>
       <div className="app-settings">
         <DefaultViewer />
 
