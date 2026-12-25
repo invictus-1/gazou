@@ -37,6 +37,7 @@ No ads, no account, no cloud, no waiting.
 - ⭐ **Sort through a shoot.** Turn on Pick and reject, then pick (P) or reject (X), give stars, show only the keepers and compare two shots side by side. Picks and rejects can stay marked, move into folders, or (rejects) go straight to the Recycle Bin.
 - 📷 **HEIC and camera RAW.** iPhone photos and RAW files from Canon, Nikon, Sony, Fujifilm and others open like any JPEG.
 - 🎨 **Nine looks.** Dark, light, Midnight, True black (for OLED screens), Forest, Plum, Nightshade (black and violet), Paper and Rose, or simply match Windows.
+- 🌏 **English, Deutsch, Español, Русский, 中文, 日本語 and 한국어.** In the language of Windows, or the one you choose in Settings.
 - 🪶 **Small and private.** One ~20 MB installer, no admin rights, no telemetry. The only network call is the optional update check to GitHub.
 - 🔁 **Updates itself, safely.** One click installs the newest release from this page and reopens Gazou. Every update is signed, and Gazou checks the signature before it runs anything.
 
