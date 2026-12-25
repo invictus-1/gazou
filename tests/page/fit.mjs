@@ -1,7 +1,7 @@
 // Does everything fit in every language? Opens Gazou's page (look.mjs) in an Edge without a window, goes through its
 // pages and dialogs, and says what is cut off, on two lines or outside:
 //   node tests/page/fit.mjs [--long] [--theme gold] [--langs de,ru,ja] [--pictures folder] [--size 1100x760]
-//     [--window | --setup]
+//     [--window [--pages edit,saving] | --setup]
 // --long makes each translation 40 % longer first. Made-up pictures only; needs Edge, so it isn't part of the fast tests.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const args = process.argv.slice(2), arg = (n, or) => { const i = args.indexOf(`--${n}`); return i < 0 ? or : args[i + 1]; };
-const langs = arg('langs', 'en,de,es,ru,zh,ja,ko').split(','), theme = arg('theme', 'dark'), folder = arg('pictures', ''), [W, H] = arg('size', '1100x760').split('x').map(Number);
+const langs = arg('langs', 'en,de,es,ru,zh,ja,ko').split(','), theme = arg('theme', 'dark'), folder = arg('pictures', ''), pages = arg('pages', ''), [W, H] = arg('size', '1100x760').split('x').map(Number);
 if (args.includes('--long')) process.env.LONG = '1';
 setTimeout(() => { console.log('took longer than 9 minutes'); process.exit(2); }, 540000).unref();
 
@@ -76,7 +76,7 @@ try {
       }
     }
     // The buttons under a panel share one row.
-    for (const foot of document.querySelectorAll('.gz-panel-foot')) if (new Set([...foot.querySelectorAll('button')].map((b) => Math.round(b.getBoundingClientRect().top))).size > 1) out.push(`buttons on two rows: ${name(foot)}`);
+    for (const foot of document.querySelectorAll('.gz-panel-foot')) if (new Set([...foot.querySelectorAll('button')].map((b) => Math.round(b.getBoundingClientRect().top))).size > 1) out.push(`buttons on two rows (${[...foot.querySelectorAll('button')].map((b) => Math.round(b.getBoundingClientRect().width)).join(' + ')} in ${foot.clientWidth}): ${name(foot)}`);
     // Two texts on top of each other, in the same row of a dialog, panel or bar.
     for (const row of document.querySelectorAll('.app-dialog *, .gz-panel *, .gz-toolbar')) {
       const kids = [...row.children].filter((k) => seen(k) && getComputedStyle(k).position !== 'absolute').map((k) => [k, k.getBoundingClientRect()]).filter(([, r]) => r.width && r.height);
@@ -88,7 +88,7 @@ try {
   // Tooltips: each button's own, which must stay in the window.
   const tips = () => [...document.querySelectorAll('.gz-tip')].map((t) => { t.style.display = 'inline-flex'; const r = t.getBoundingClientRect(), s = t.textContent; t.style.display = ''; return r.width && (r.left < 0 || r.right > innerWidth || r.bottom > innerHeight || r.top < 0) ? `tooltip outside the window (${Math.round(r.left)} to ${Math.round(r.right)}): ${s}` : null; }).filter(Boolean);
 
-  if (!args.includes('--setup')) for (const lang of langs) for (const [what, [ask, go]] of Object.entries(PAGES)) {
+  if (!args.includes('--setup')) for (const lang of langs) for (const [what, [ask, go]] of Object.entries(PAGES).filter(([p]) => !pages || pages.split(',').includes(p))) {
     await send('Page.navigate', { url: `http://localhost:4181/?theme=${theme}&lang=${lang}${ask}` });
     await until(`location.search.includes('lang=${lang}') && document.readyState === 'complete' && document.querySelector('#root')?.firstElementChild`);
     try { await go(lang); } catch (e) { console.log(`${lang} ${what}: ${e.message}`); wrong++; continue; }

@@ -28,8 +28,9 @@
 :is(:root:lang(de), :root:lang(es), :root:lang(ru)) .app-dialog:has(.app-export) { width: 600px; }
 :root:not(:lang(en)) .app-dialog:has(.app-problems) { width: 680px; }
 /* Revert, Save as and Save stay in one row under the Edit panel. */
-:root:not(:lang(en)) .gz-panel-foot .gz-btn { padding: 0 var(--space-2); }
-:root:not(:lang(en)) .gz-panel-foot .gz-btn-ghost .gz-icon { display: none; }
+.gz-panel-foot { padding: var(--space-3); gap: var(--space-1); }
+.gz-panel-foot .gz-btn { padding: 0 var(--space-2); }
+.gz-panel-foot .gz-btn-ghost .gz-icon { display: none; }
 :is(:root:lang(de), :root:lang(es), :root:lang(ru)) .gz-meta { grid-template-columns: 112px 1fr; }
 /* The close button of a panel is at the window's edge, so its tooltip grows to the left. */
 .gz-panel-head .gz-iconbtn .gz-tip { left: auto; right: 0; transform: none; }

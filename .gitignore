@@ -2,6 +2,7 @@
 node_modules/
 dist/
 src-tauri/target/
+installer/src-tauri/target/
 src-tauri/gen/schemas/
 installer/src-tauri/gen/schemas/
 
